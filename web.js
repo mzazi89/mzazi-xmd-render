@@ -125,6 +125,7 @@ app.get('/health', async (req, res) => {
     version: '1.0.0',
     uptime: Math.floor((Date.now() - startedAt) / 1000),
     db: kv.enabled() ? (kv.initError() ? 'error' : 'postgres') : 'none',
+    keepAlive: SELF_URL || null,
     sessions: rows.map((r) => ({ number: r.number, online: r.online })),
     time: new Date().toISOString(),
   });
