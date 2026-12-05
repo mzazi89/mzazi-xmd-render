@@ -130,6 +130,39 @@ app.get('/health', async (req, res) => {
   });
 });
 
+// ─── Diagnostics ─────────────────────────────────────────────────────────────
+// Loads the parts that only fail at message time (the command engine pulls in
+// native modules) so a broken deployment is visible before a number is paired.
+app.get('/api/diag', requirePanelKey, async (req, res) => {
+  const out = { node: process.version, db: kv.enabled() ? 'postgres' : 'none' };
+  const probe = (name, fn) => {
+    try {
+      const value = fn();
+      out[name] = value === undefined ? 'ok' : value;
+    } catch (e) {
+      out[name] = 'error: ' + e.message;
+    }
+  };
+  probe('case', () => {
+    const c = require('./case');
+    return typeof c === 'function' ? 'ok' : 'loaded:' + typeof c;
+  });
+  probe('canvas', () => (require('canvas'), 'ok'));
+  probe('sharp', () => (require('sharp'), 'ok'));
+  probe('baileys', () => {
+    const b = require('mzazibaileys');
+    return b.makeWASocket ? 'ok' : 'loaded';
+  });
+  try {
+    const prisma = require('./lib/prismaClient');
+    await prisma.$queryRawUnsafe('SELECT 1');
+    out.prisma = 'ok';
+  } catch (e) {
+    out.prisma = 'error: ' + e.message.split('\n')[0];
+  }
+  res.json(out);
+});
+
 app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'pair.html'));
 });
