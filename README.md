@@ -1,5 +1,19 @@
 # MZAZI XMD
 
+> ### Deployed on Render with a web pairing panel
+>
+> This build starts with `node web.js` instead of `node index.js`: no Telegram bot is
+> needed, and a number is linked from the panel page at `/` (enter the phone number →
+> pairing code on screen → confirm on the phone). Sessions are stored in Postgres, so
+> a redeploy or a free-plan restart does not unlink the number.
+>
+> See **[DEPLOY-RENDER.md](DEPLOY-RENDER.md)** for the env vars, the deploy steps and
+> the behaviour that differs from a Pterodactyl install.
+>
+> Node **22.12+** is required: `mzazibaileys` is an ES module and `case.js` loads it
+> with `require()`, which Node 20 rejects.
+
+
 The **MZAZI XMD** WhatsApp automation bot — a standalone deployment with its own
 process, its own configuration and its own command registry.
 

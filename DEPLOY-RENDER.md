@@ -35,7 +35,7 @@ callback that the web layer uses to start the real session.
 | `PANEL_PASSWORD` | yes | Password for the panel. Without it `/` is open and anyone can unlink the number. |
 | `MZAZI_PAIRING_CODE` | no | Default `MZAZIBOT` (the fork's branded code). Empty string = random code per request. |
 | `MAX_SESSIONS` | no | Default `1`. |
-| `NODE_VERSION` | no | `20.x`. |
+| `NODE_VERSION` | yes | `22.12.0`. `mzazibaileys` is ESM-only and `case.js` loads it with `require()`, which Node 20 refuses — with Node 20 every command throws "require() of ES Module not supported". |
 | `XMD_BOT_API_KEY`, `TELEGRAM_BOT_TOKEN`, `PAYSTACK_*`, `MZAZI_API_KEY` | no | Only used by features inherited from the original bot (website-hosted commands, payments, Telegram). The bot runs without them. |
 
 ## Deploy
