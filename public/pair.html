@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#050f24" />
+<title>MZAZI XMD — Pair a number</title>
+<style>
+  :root {
+    --bg: #050f24;
+    --bg2: #0d2360;
+    --card: #0b1224;
+    --line: rgba(96, 165, 250, .18);
+    --accent: #2563eb;
+    --accent2: #60a5fa;
+    --text: #e8eefc;
+    --muted: #8fa3c8;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --err: #ef4444;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    color: var(--text);
+    background:
+      radial-gradient(1100px 600px at 15% -10%, rgba(37,99,235,.28), transparent 60%),
+      radial-gradient(900px 500px at 110% 10%, rgba(96,165,250,.16), transparent 55%),
+      linear-gradient(160deg, var(--bg) 0%, #06122b 45%, #04101f 100%);
+    min-height: 100dvh;
+    display: flex;
+    justify-content: center;
+    padding: 28px 16px 40px;
+  }
+  .wrap { width: 100%; max-width: 460px; }
+  header { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
+  .logo {
+    width: 46px; height: 46px; border-radius: 14px; flex: 0 0 auto;
+    background: linear-gradient(140deg, var(--accent), var(--accent2));
+    display: grid; place-items: center;
+    box-shadow: 0 10px 30px rgba(37,99,235,.45);
+    font-weight: 800; font-size: 17px; letter-spacing: .5px; color: #fff;
+  }
+  .titles h1 { font-size: 17px; margin: 0; letter-spacing: .4px; font-weight: 700; }
+  .titles p { margin: 3px 0 0; font-size: 12.5px; color: var(--muted); }
+
+  .card {
+    background: linear-gradient(180deg, rgba(13,35,96,.42), rgba(11,18,36,.92));
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    padding: 18px;
+    margin-bottom: 14px;
+    backdrop-filter: blur(6px);
+  }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .label { font-size: 11px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--muted); }
+
+  .status { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #475569; box-shadow: 0 0 0 4px rgba(71,85,105,.18); }
+  .dot.on { background: var(--ok); box-shadow: 0 0 0 4px rgba(34,197,94,.18); animation: pulse 2.2s infinite; }
+  .dot.wait { background: var(--warn); box-shadow: 0 0 0 4px rgba(245,158,11,.18); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1 } 50% { opacity: .45 } }
+  .statusText { font-size: 15px; font-weight: 600; }
+  .sub { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+
+  input[type="tel"], input[type="password"] {
+    width: 100%;
+    padding: 14px 14px;
+    border-radius: 12px;
+    border: 1px solid rgba(96,165,250,.28);
+    background: rgba(3,8,20,.75);
+    color: var(--text);
+    font-size: 16px;
+    letter-spacing: .5px;
+    outline: none;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  input:focus { border-color: var(--accent2); box-shadow: 0 0 0 3px rgba(37,99,235,.22); }
+  input::placeholder { color: #5b6f92; letter-spacing: .3px; }
+
+  button {
+    width: 100%;
+    margin-top: 12px;
+    padding: 14px 16px;
+    border: 0;
+    border-radius: 12px;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: .3px;
+    color: #fff;
+    background: linear-gradient(140deg, var(--accent), #1d4ed8 60%, var(--accent2));
+    box-shadow: 0 12px 26px rgba(37,99,235,.35);
+    cursor: pointer;
+    transition: transform .06s ease, filter .15s;
+  }
+  button:active { transform: translateY(1px); filter: brightness(.96); }
+  button[disabled] { opacity: .55; cursor: not-allowed; box-shadow: none; }
+  button.ghost {
+    background: transparent;
+    border: 1px solid rgba(239,68,68,.45);
+    color: #fca5a5;
+    box-shadow: none;
+  }
+  .hint { font-size: 12px; color: var(--muted); margin: 8px 0 0; line-height: 1.5; }
+
+  .codeBox { text-align: center; padding: 22px 12px 18px; }
+  .code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 34px;
+    font-weight: 700;
+    letter-spacing: 6px;
+    color: #fff;
+    text-shadow: 0 0 26px rgba(96,165,250,.55);
+    margin: 6px 0 8px;
+    user-select: all;
+  }
+  .code small { display: block; font-size: 12px; letter-spacing: .4px; color: var(--muted); margin-top: 10px; text-shadow: none; font-weight: 500; }
+  ol.steps { margin: 14px 0 0; padding-left: 18px; font-size: 13px; color: #c7d5ef; line-height: 1.75; }
+  ol.steps b { color: #fff; }
+
+  .hidden { display: none !important; }
+  .err { color: #fca5a5; font-size: 13px; margin-top: 10px; line-height: 1.5; }
+  .okmsg { color: #86efac; font-size: 13px; margin-top: 10px; }
+  footer { text-align: center; font-size: 11.5px; color: #5b6f92; margin-top: 8px; line-height: 1.6; }
+  .pill { font-size: 11px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">XMD</div>
+    <div class="titles">
+      <h1>MZAZI XMD</h1>
+      <p>WhatsApp automation bot · hosted on Render</p>
+    </div>
+  </header>
+
+  <!-- Password gate -->
+  <section class="card" id="gate">
+    <div class="label">Panel access</div>
+    <p class="hint" style="margin-top:8px">This panel is protected. Enter the panel password to continue.</p>
+    <input id="pw" type="password" placeholder="Panel password" autocomplete="current-password" />
+    <button id="pwBtn">Unlock</button>
+    <div class="err hidden" id="gateErr"></div>
+  </section>
+
+  <!-- Status -->
+  <section class="card hidden" id="statusCard">
+    <div class="row">
+      <div class="label">Session</div>
+      <div class="pill" id="dbPill">db —</div>
+    </div>
+    <div class="status">
+      <span class="dot" id="dot"></span>
+      <div>
+        <div class="statusText" id="statusText">Checking…</div>
+        <div class="sub" id="statusSub">—</div>
+      </div>
+    </div>
+    <div id="unpairWrap" class="hidden">
+      <button class="ghost" id="unpairBtn">Unlink this number</button>
+    </div>
+  </section>
+
+  <!-- Pair form -->
+  <section class="card hidden" id="pairCard">
+    <div class="label">Pair a number</div>
+    <p class="hint" style="margin-bottom:10px">Country code first, digits only. Example: <b>254712345678</b></p>
+    <input id="phone" type="tel" inputmode="numeric" placeholder="254712345678" autocomplete="off" />
+    <button id="pairBtn">Get pairing code</button>
+    <div class="err hidden" id="pairErr"></div>
+  </section>
+
+  <!-- Code -->
+  <section class="card hidden" id="codeCard">
+    <div class="codeBox">
+      <div class="label">Pairing code</div>
+      <div class="code" id="code">— —</div>
+      <small id="codePhone"></small>
+    </div>
+    <ol class="steps">
+      <li>Open <b>WhatsApp</b> on that phone</li>
+      <li>Tap <b>⋮ Settings → Linked devices</b></li>
+      <li>Tap <b>Link with phone number</b></li>
+      <li>Enter the code above</li>
+    </ol>
+    <p class="hint">The code expires in a few minutes. This page updates by itself the moment the number connects.</p>
+    <button class="ghost" id="newCodeBtn" style="margin-top:14px">Request a new code</button>
+  </section>
+
+  <footer>
+    MZAZI XMD • sessions are stored in Postgres so a redeploy does not unlink the number
+  </footer>
+</div>
+
+<script>
+(function () {
+  var KEY_STORE = 'xmd_panel_key';
+  var key = sessionStorage.getItem(KEY_STORE) || '';
+  var pending = null;      // { phone, code, at }
+  var pollTimer = null;
+
+  var $ = function (id) { return document.getElementById(id); };
+  function show(el) { el.classList.remove('hidden'); }
+  function hide(el) { el.classList.add('hidden'); }
+  function text(el, v) { el.textContent = v; }
+
+  function headers(extra) {
+    var h = { 'Content-Type': 'application/json' };
+    if (key) h['x-panel-key'] = key;
+    return Object.assign(h, extra || {});
+  }
+
+  function pretty(code) {
+    var c = String(code || '').replace(/-/g, '');
+    return c.length === 8 ? c.slice(0, 4) + ' - ' + c.slice(4) : c;
+  }
+
+  // ── status ────────────────────────────────────────────────────────────────
+  function render(state) {
+    var dot = $('dot'), st = $('statusText'), sub = $('statusSub');
+
+    text($('dbPill'), 'db: ' + state.db);
+
+    var session = (state.sessions || [])[0];
+    var connected = session && session.online;
+
+    if (connected) {
+      dot.className = 'dot on';
+      text(st, 'Connected');
+      text(sub, '+' + session.number + (session.battery != null ? ' · battery ' + session.battery + '%' : ''));
+      hide($('pairCard'));
+      hide($('codeCard'));
+      show($('unpairWrap'));
+      pending = null;
+    } else if (pending) {
+      dot.className = 'dot wait';
+      text(st, 'Waiting for the code');
+      text(sub, 'Pairing +' + pending.phone + ' — enter the code on the phone');
+      hide($('pairCard'));
+      show($('codeCard'));
+      hide($('unpairWrap'));
+    } else if (session) {
+      dot.className = 'dot wait';
+      text(st, 'Paired, reconnecting');
+      text(sub, '+' + session.number + ' — the socket is coming back up');
+      hide($('pairCard'));
+      hide($('codeCard'));
+      show($('unpairWrap'));
+    } else {
+      dot.className = 'dot';
+      text(st, 'Not paired');
+      text(sub, 'No WhatsApp number is linked to this deployment yet');
+      show($('pairCard'));
+      hide($('codeCard'));
+      hide($('unpairWrap'));
+    }
+  }
+
+  function poll() {
+    fetch('/api/state', { headers: headers() })
+      .then(function (r) {
+        if (r.status === 401) { lockOut(); throw new Error('auth'); }
+        return r.json();
+      })
+      .then(function (s) {
+        hide($('gate'));
+        show($('statusCard'));
+        render(s);
+      })
+      .catch(function () {});
+  }
+
+  function startPolling() {
+    if (pollTimer) clearInterval(pollTimer);
+    poll();
+    pollTimer = setInterval(poll, 4000);
+  }
+
+  function lockOut() {
+    key = '';
+    sessionStorage.removeItem(KEY_STORE);
+    show($('gate'));
+    hide($('statusCard'));
+    hide($('pairCard'));
+    hide($('codeCard'));
+  }
+
+  // ── password ──────────────────────────────────────────────────────────────
+  $('pwBtn').onclick = function () {
+    var v = $('pw').value.trim();
+    if (!v) return;
+    key = v;
+    sessionStorage.setItem(KEY_STORE, v);
+    fetch('/api/state', { headers: headers() })
+      .then(function (r) {
+        if (r.status === 401) {
+          hide($('gateErr'));
+          show($('gateErr'));
+          text($('gateErr'), 'Wrong password.');
+          key = '';
+          sessionStorage.removeItem(KEY_STORE);
+          return;
+        }
+        hide($('gate'));
+        startPolling();
+      })
+      .catch(function () {});
+  };
+  $('pw').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('pwBtn').click(); });
+
+  // ── pair ──────────────────────────────────────────────────────────────────
+  function requestCode() {
+    var phone = ($('phone').value || '').replace(/[^0-9]/g, '');
+    hide($('pairErr'));
+    if (phone.length < 10) {
+      show($('pairErr'));
+      text($('pairErr'), 'Enter the full number with country code — digits only.');
+      return;
+    }
+    var btn = $('pairBtn');
+    btn.disabled = true;
+    text(btn, 'Requesting code…');
+
+    fetch('/api/pair', { method: 'POST', headers: headers(), body: JSON.stringify({ phone: phone }) })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j }; }); })
+      .then(function (res) {
+        btn.disabled = false;
+        text(btn, 'Get pairing code');
+        if (res.j.error) {
+          show($('pairErr'));
+          text($('pairErr'), res.j.error);
+          return;
+        }
+        if (res.j.already) {
+          hide($('pairErr'));
+          poll();
+          return;
+        }
+        pending = { phone: res.j.phone, code: res.j.code, at: Date.now() };
+        text($('code'), pretty(res.j.formatted || res.j.code));
+        text($('codePhone'), '+' + res.j.phone);
+        show($('codeCard'));
+        hide($('pairCard'));
+        $('codeCard').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        poll();
+      })
+      .catch(function () {
+        btn.disabled = false;
+        text(btn, 'Get pairing code');
+        show($('pairErr'));
+        text($('pairErr'), 'Network error — try again.');
+      });
+  }
+
+  $('pairBtn').onclick = requestCode;
+  $('phone').addEventListener('keydown', function (e) { if (e.key === 'Enter') requestCode(); });
+
+  $('newCodeBtn').onclick = function () {
+    pending = null;
+    hide($('codeCard'));
+    show($('pairCard'));
+    requestCode();
+  };
+
+  // ── unpair ────────────────────────────────────────────────────────────────
+  $('unpairBtn').onclick = function () {
+    if (!confirm('Unlink this WhatsApp number? You will need the phone to pair again.')) return;
+    fetch('/api/unpair', { method: 'POST', headers: headers(), body: JSON.stringify({}) })
+      .then(function (r) { return r.json(); })
+      .then(function () {
+        pending = null;
+        $('phone').value = '';
+        poll();
+      })
+      .catch(function () {});
+  };
+
+  // ── boot ──────────────────────────────────────────────────────────────────
+  if (key) {
+    fetch('/api/state', { headers: headers() }).then(function (r) {
+      if (r.status === 401) { lockOut(); return; }
+      hide($('gate'));
+      show($('statusCard'));
+      startPolling();
+    }).catch(function () { show($('gate')); });
+  } else {
+    // The panel may be unprotected (no PANEL_PASSWORD set): try without a key.
+    fetch('/api/state', { headers: headers() }).then(function (r) {
+      if (r.status === 401) { show($('gate')); return; }
+      hide($('gate'));
+      show($('statusCard'));
+      startPolling();
+    }).catch(function () { show($('gate')); });
+  }
+})();
+</script>
+</body>
+</html>

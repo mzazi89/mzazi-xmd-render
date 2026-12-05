@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: mzazi-xmd
+    runtime: node
+    plan: free
+    region: oregon
+    branch: main
+    buildCommand: npm install --no-audit --no-fund && npx prisma generate
+    startCommand: node web.js
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: 20.18.1
+      - key: NODE_ENV
+        value: production
+      # Set in the Render dashboard (never in git):
+      #   DATABASE_URL     Neon pooler URL  (sessions + auth creds)
+      #   DIRECT_URL       Neon direct URL  (Prisma)
+      #   PANEL_PASSWORD   password for the pairing panel
