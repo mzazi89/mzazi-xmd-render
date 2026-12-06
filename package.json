@@ -19,7 +19,10 @@
     "test:buttons": "node scripts/test-buttons.js",
     "start:web": "node web.js",
     "commands:pull": "node scripts/pull-commands.js",
-    "commands:check": "node scripts/pull-commands.js --dry-run"
+    "commands:check": "node scripts/pull-commands.js --dry-run",
+    "cases:build": "node scripts/build-cases.js",
+    "cases:check": "node scripts/build-cases.js --check",
+    "cases:test": "node scripts/test-cases.js"
   },
   "overrides": {
     "form-data": "^4.0.0"
