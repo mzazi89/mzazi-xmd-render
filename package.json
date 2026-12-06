@@ -48,7 +48,7 @@
     "google-tts-api": "^2.0.2",
     "libsignal": "^6.0.0",
     "moment-timezone": "^0.5.45",
-    "mzazibaileys": "^2.2.2",
+    "mzazibaileys": "npm:@whiskeysockets/baileys@7.1.0",
     "node-cache": "^5.1.2",
     "node-cron": "^3.0.3",
     "node-fetch": "^2.6.9",

@@ -767,7 +767,7 @@ async function requestPairingCode(phoneNumber, telegramUserId, options = {}) {
     version,
     logger: makeLogger(),
     printQRInTerminal: false,
-    browser: ["Mac", "Chrome", "20.0.00"],
+    browser: ["Mac OS", "Chrome", "131.0.0"],
     auth: {
       creds: state.creds,
       keys: makeCacheableSignalKeyStore(state.keys, pino({ level: "fatal" }).child({ level: "fatal" }))

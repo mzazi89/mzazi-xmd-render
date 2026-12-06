@@ -65,6 +65,13 @@ function main() {
     return;
   }
 
+  // Upstream Baileys: no branding to remove, it already generates a real code.
+  if (!source.includes(ORIGINAL) && source.includes('bytesToCrockford(randomBytes(5))')) {
+    console.log('[patch-pairing] upstream Baileys detected — real codes already, nothing to patch');
+    syntaxCheck(TARGET);
+    return;
+  }
+
   if (!source.includes(ORIGINAL)) {
     throw new Error(
       '[patch-pairing] could not find the hardcoded pairing code in ' +

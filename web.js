@@ -594,6 +594,10 @@ app.get('/api/diag/pair', async (req, res) => {
   const started = Date.now();
   let conn = null;
 
+  // Stale credentials from an earlier attempt make the server answer 401, which
+  // looks like a different bug. Always diagnose from a clean slate.
+  await wipeSession(phone);
+
   try {
     const code = await requestPairingCode(phone, null, {
       notifyTelegram: false,
