@@ -30720,7 +30720,15 @@ return;
             break;
             case 'play': {
     // ─────────── resolve AIRich ───────────
-    const _AIRich = require('mzazibaileys')
+    const _AIRich = (() => {
+        for (const p of ['./settings/MessageBuilderNew.js', '../../settings/MessageBuilderNew.js', '../settings/MessageBuilderNew.js']) {
+            try {
+                const mod = require(p)
+                if (mod?.AIRich) return mod.AIRich
+            } catch {}
+        }
+        throw new Error('AIRich not found. Check settings/MessageBuilderNew.js')
+    })()
 
     const axios = require('axios')
     const yt = require('./lib/connection/youtube')
@@ -31123,7 +31131,7 @@ setTimeout(function(){center(Math.max(0,act))},300);paint();
             fullAudioSent: c.fallbackAudio === true
         })
 
-        const rich = new _AIRich(client, { dynamic: true, unsupportedTypeAlert: false })
+        const rich = new _AIRich(mzazi, { dynamic: true, unsupportedTypeAlert: false })
         rich.addSection({
             view_model: {
                 primitive: {
