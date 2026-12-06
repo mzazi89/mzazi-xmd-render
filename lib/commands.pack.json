@@ -1,8 +1,8 @@
 {
- "generatedAt": "2026-12-06T10:31:24.861Z",
+ "generatedAt": "2026-12-06T12:12:53.444Z",
  "source": "postgres:bot_commands?profile=xmd",
  "profile": "xmd",
- "count": 1257,
+ "count": 1258,
  "commands": [
   {
    "name": "8ball",
@@ -8056,6 +8056,20 @@
    "groupOnly": false,
    "enabled": true,
    "code": "const parts4 = text.split(\",\");\n        if (parts4.length < 2) return mzazireply(`Example: ${prefix}${command} -1.286389,36.817223`);\n        const [lat2, lon2] = parts4.map(p => parseFloat(p.trim()));\n        if (isNaN(lat2) || isNaN(lon2)) return mzazireply(\"❌ Invalid coordinates\");\n        await mzazi.sendMessage(sender, { location: { degreesLatitude: lat2, degreesLongitude: lon2 } }, { quoted: m });\nreturn;"
+  },
+  {
+   "name": "lock_",
+   "aliases": [
+    "chatlock"
+   ],
+   "description": "Lock the current chat (group: admins-only mode)",
+   "category": "Group",
+   "usage": ".lock_ | .lock_ off | .lock_ status",
+   "ownerOnly": false,
+   "adminOnly": false,
+   "groupOnly": false,
+   "enabled": true,
+   "code": "{\n  // ── lock_ : lock the current chat ──────────────────────────────────────────\n  // In a group the lock is WhatsApp's own \"admins only\" mode, flipped through\n  // groupSettingUpdate so it is real and reversible. In a private chat there is\n  // no such switch, so the lock is a recorded state only — it prints a panel\n  // and persists the flag; it never touches the other person's device.\n  if (!isPaid && !isOwner) {\n    return mzazireply.plain(\n      '🔒 *ACCESS DENIED*\\n\\n' +\n        '*lock_* is reserved for Premium users and the Owner.\\n\\n' +\n        'Contact the owner to upgrade your plan.'\n    );\n  }\n\n  // Render's free plan has no disk, so the flag lives in Postgres and falls\n  // back to memory when the database is unreachable.\n  const _kv = (() => {\n    try { return require('./lib/kv'); } catch (e) { return null; }\n  })();\n  const _mem = (global.__mzaziChatLocks = global.__mzaziChatLocks || new Map());\n  const _lockKey = 'chatlock:' + sender;\n\n  const _loadLock = async () => {\n    try {\n      if (_kv && _kv.enabled()) {\n        const raw = await _kv.get(_lockKey);\n        return raw ? JSON.parse(raw) : null;\n      }\n    } catch (e) {}\n    return _mem.get(_lockKey) || null;\n  };\n  const _saveLock = async (val) => {\n    try {\n      if (_kv && _kv.enabled()) {\n        if (val) await _kv.set(_lockKey, JSON.stringify(val));\n        else await _kv.del(_lockKey);\n        return;\n      }\n    } catch (e) {}\n    if (val) _mem.set(_lockKey, val);\n    else _mem.delete(_lockKey);\n  };\n\n  const _arg = String((args && args[0]) || '').trim().toLowerCase();\n  const _kind = isGroup ? 'GROUP' : 'PRIVATE CHAT';\n  const _who = String(senderNumber || sender || '').split('@')[0].split(':')[0] || 'unknown';\n  const _now = new Date().toLocaleString('en-GB', { timeZone: 'Africa/Nairobi' });\n  const _id = String(sender || '').split('@')[0];\n  const _state = await _loadLock();\n\n  const _ON = ['', 'on', 'lock', '1', 'true', 'yes', 'start'];\n  const _OFF = ['off', 'unlock', 'open', '0', 'false', 'no', 'stop'];\n\n  // .lock_ status — report without changing anything\n  if (['status', 'info', 'state'].indexOf(_arg) !== -1) {\n    if (!_state) {\n      return mzazireply.plain(\n        '🔓 *CHAT UNLOCKED*\\n\\n' +\n          'State : UNLOCKED\\n' +\n          'Chat  : ' + _kind + '\\n\\n' +\n          'Nothing is locked here.\\n' +\n          'Lock with ' + prefix + 'lock_'\n      );\n    }\n    return mzazireply.plain(\n      '🔐 *CHAT LOCKED*\\n\\n' +\n        'State : LOCKED\\n' +\n        'Chat  : ' + _kind + '\\n' +\n        'Since : ' + (_state.at || '—') + '\\n' +\n        'By    : ' + (_state.by || '—') + '\\n\\n' +\n        'Unlock with ' + prefix + 'lock_ off'\n    );\n  }\n\n  const _wantOff = _OFF.indexOf(_arg) !== -1;\n  if (!_wantOff && _ON.indexOf(_arg) === -1) {\n    return mzazireply.plain(\n      '🔒 *LOCK*\\n\\n' +\n        'Usage: ' + prefix + 'lock_\\n' +\n        '       ' + prefix + 'lock_ off\\n' +\n        '       ' + prefix + 'lock_ status\\n\\n' +\n        'In a group the lock sets WhatsApp to admins-only.'\n    );\n  }\n\n  // Real effect, group only, and only for someone who may change group mode.\n  const _notes = [];\n  if (!isGroup) {\n    _notes.push('private chats have no server-side lock — state saved only');\n  } else {\n    if (!(isOwner || isAdmin)) {\n      _notes.push('only a group admin can change group mode — state saved only');\n    } else if (!isBotAdmin) {\n      _notes.push('bot is not a group admin — state saved only');\n    } else {\n      try {\n        await mzazi.groupSettingUpdate(sender, _wantOff ? 'not_announcement' : 'announcement');\n        _notes.push(_wantOff ? 'group mode: everyone can send' : 'group mode: admins only');\n      } catch (e) {\n        _notes.push('group mode change failed: ' + (e.message || e));\n      }\n    }\n  }\n\n  if (_wantOff) {\n    await _saveLock(null);\n    return mzazireply.plain(\n      '🔓 *CHAT UNLOCKED*\\n\\n' +\n        '┃ Chat : ' + _kind + '\\n' +\n        '┃ By   : ' + _who + '\\n' +\n        '┃ Time : ' + _now + '\\n' +\n        (_notes.length ? '\\n⚠ ' + _notes.join('\\n⚠ ') + '\\n' : '') +\n        '\\n⚡ *MZAZI XMD* · Mzazi Tech Inc'\n    );\n  }\n\n  await _saveLock({ by: _who, at: _now, chat: _kind, id: _id });\n\n  return mzazireply.plain(\n    '╭━━━━〔 🔒 CHAT LOCKED 〕━━━━╮\\n' +\n      '┃\\n' +\n      '┃ 🔐 STATE : LOCKED\\n' +\n      '┃ 💬 CHAT  : ' + _kind + '\\n' +\n      '┃ 👤 BY    : ' + _who + '\\n' +\n      '┃ 🕒 TIME  : ' + _now + '\\n' +\n      '┃ 🆔 ID    : ' + _id + '\\n' +\n      '┃\\n' +\n      '╰━━━━━━━━━━━━━━━━━━━━━━╯\\n' +\n      (_notes.length ? '\\n⚠ *NOTES*\\n⚠ ' + _notes.join('\\n⚠ ') + '\\n' : '') +\n      '\\n🔓 Unlock with ' + prefix + 'lock_ off\\n' +\n      '⚡ *MZAZI XMD* · Mzazi Tech Inc'\n  );\n}\n"
   },
   {
    "name": "lock-gc",
