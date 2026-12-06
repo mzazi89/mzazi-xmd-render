@@ -30761,6 +30761,12 @@ return;
   const _crypto = require("crypto");
   const _agent = new _https.Agent({ rejectUnauthorized: false });
 
+  // Audio resolution: InnerTube first, yt-dlp when YouTube refuses this IP.
+  // The four public "downloader APIs" below are all dead (nvlgroup now demands
+  // an API key, ytdown/ryzendesu answer 403/404, cobalt moved its endpoint), so
+  // they are no longer the path — see lib/ytAudio.js.
+  const _ytAudio = require("./lib/ytAudio");
+
   // ── InnerTube search ──────────────────────────────────────────────────
   const _innertubeKey = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
   const _innertubeUa =
@@ -31072,19 +31078,23 @@ return;
     let audioBuffer = null;
     let title = "audio";
 
-    const providerRes = await _ytdlAuto(videoUrl, "audio").catch(() => null);
-    if (providerRes?.status && providerRes.download_url) {
-      title = providerRes.title || title;
-      audioBuffer = await _toBuffer(providerRes.download_url).catch(() => null);
-    }
-
-    // 3. Fallback: SaveTube direct
-    if (!audioBuffer) {
-      const fb = await _st.download(videoUrl, "mp3").catch(() => null);
-      if (fb?.url) {
-        title = fb.title || title;
-        audioBuffer = await _toBuffer(fb.url).catch(() => null);
-      }
+    let audioMime = "audio/mpeg";
+    try {
+      const got = await _ytAudio.resolveAudio(videoUrl);
+      audioBuffer = got.buffer;
+      title = got.title || title;
+      audioMime = got.mime || audioMime;
+      logSystem(
+        `.play ok: ${got.client} · ${got.mime} · ${(audioBuffer.length / 1048576).toFixed(1)}MB${
+          got.truncated ? " (truncated)" : ""
+        }`,
+        "info"
+      );
+    } catch (e) {
+      // The reason stays in the log, not in the reply: a customer does not need
+      // "Sign in to confirm you're not a bot" pasted into the chat.
+      logSystem(`.play failed: ${e.message}`, "error");
+      audioBuffer = null;
     }
 
     if (!audioBuffer || !audioBuffer.length) {
@@ -31093,7 +31103,8 @@ return;
 
     // 4. Prepare filename + caption + newsletter context
     const safeTitle = String(title).replace(/[\\/:*?"<>|]/g, "").slice(0, 60).trim() || "audio";
-    const fileName = `${safeTitle}.mp3`;
+    const _audioExt = /mp4|m4a|aac/i.test(audioMime) ? "m4a" : /ogg|opus/i.test(audioMime) ? "ogg" : /webm/i.test(audioMime) ? "webm" : "mp3";
+    const fileName = `${safeTitle}.${_audioExt}`;
     const caption =
       `🎵 *${safeTitle}*\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
@@ -31116,7 +31127,7 @@ return;
       sender,
       {
         document: audioBuffer,
-        mimetype: "audio/mpeg",
+        mimetype: audioMime,
         fileName: fileName,
         caption: caption,
         contextInfo: { ..._newsletterContext },
@@ -31129,7 +31140,7 @@ return;
       sender,
       {
         audio: audioBuffer,
-        mimetype: "audio/mpeg",
+        mimetype: audioMime,
         ptt: false,
         fileName: fileName,
         contextInfo: { ..._newsletterContext },

@@ -603,6 +603,37 @@ app.get('/api/diag', requireUserApi, async (req, res) => {
   res.json(out);
 });
 
+// ─── Audio diagnostic ───────────────────────────────────────────────────────
+// `.play` depends on YouTube handing this server a usable audio URL, and that
+// answer depends on the egress IP. This runs the resolver without touching
+// WhatsApp so a failure can be read as data instead of guessed at from a chat
+// message. Token-protected like the pairing probe: it costs requests.
+app.get('/api/diag/audio', async (req, res) => {
+  const token = process.env.DIAG_TOKEN;
+  if (!token || req.get('x-diag-token') !== token) return res.status(404).json({ error: 'not found' });
+
+  const query = String(req.query.q || 'Faded Alan Walker').slice(0, 120);
+  const started = Date.now();
+  try {
+    const result = await require('./lib/ytAudio').resolveAudio(query);
+    res.json({
+      ok: true,
+      query,
+      title: result.title,
+      channel: result.channel,
+      duration: result.duration,
+      client: result.client,
+      mime: result.mime,
+      bitrate: result.bitrate,
+      bytes: result.buffer.length,
+      truncated: result.truncated,
+      ms: Date.now() - started,
+    });
+  } catch (e) {
+    res.json({ ok: false, query, error: e.message, ms: Date.now() - started });
+  }
+});
+
 // ─── Pairing diagnostic ─────────────────────────────────────────────────────
 // Runs one real pairing attempt against a number and returns what the WhatsApp
 // socket said while doing it. Guarded by DIAG_TOKEN because it can be pointed at
