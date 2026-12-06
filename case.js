@@ -31144,7 +31144,7 @@ setTimeout(function(){center(Math.max(0,act))},300);paint();
         })
 
         if (c.fallbackAudio === true) {
-            await client.sendMessage(m.chat, {
+            await mzazi.sendMessage(m.chat, {
                 audio: audioBuf,
                 mimetype: 'audio/mpeg',
                 ptt: false,
