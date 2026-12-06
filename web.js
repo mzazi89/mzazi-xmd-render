@@ -230,6 +230,24 @@ app.use((req, res, next) => {
 
 app.get('/health', async (req, res) => {
   const rows = registry();
+  // The command registry lives on mzazi.shop and is fetched over HTTP with a
+  // bearer key, so a key/config problem shows up here instead of only in a
+  // WhatsApp DM. Counts and timestamps only — never the key itself.
+  let commands = { source: 'unknown' };
+  try {
+    const status = require('./lib/remoteCommands').getRemoteStatus();
+    commands = {
+      source: status.source,
+      url: status.url || null,
+      keyConfigured: status.keyConfigured,
+      signatureVerified: status.signatureVerified,
+      count: status.count,
+      syncedAt: status.syncedAt || null,
+      lastError: status.lastError || null,
+    };
+  } catch (e) {
+    commands = { source: 'error', lastError: e.message.split('\n')[0] };
+  }
   res.json({
     status: 'ok',
     service: 'MZAZI XMD',
@@ -237,6 +255,7 @@ app.get('/health', async (req, res) => {
     uptime: Math.floor((Date.now() - startedAt) / 1000),
     db: kv.enabled() ? (kv.initError() ? 'error' : 'postgres') : 'none',
     keepAlive: SELF_URL || null,
+    commands,
     sessions: rows.map((r) => ({ number: r.number, online: r.online })),
     time: new Date().toISOString(),
   });
