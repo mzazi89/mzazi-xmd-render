@@ -17,7 +17,9 @@
     "test:commands": "node scripts/test-commands.js",
     "test:panel": "node scripts/test-panel.js",
     "test:buttons": "node scripts/test-buttons.js",
-    "start:web": "node web.js"
+    "start:web": "node web.js",
+    "commands:pull": "node scripts/pull-commands.js",
+    "commands:check": "node scripts/pull-commands.js --dry-run"
   },
   "overrides": {
     "form-data": "^4.0.0"

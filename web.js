@@ -243,6 +243,7 @@ app.get('/health', async (req, res) => {
       keyConfigured: status.keyConfigured,
       signatureVerified: status.signatureVerified,
       count: status.count,
+      localPack: status.localPack,
       syncedAt: status.syncedAt || null,
       lastError: status.lastError || null,
     };
