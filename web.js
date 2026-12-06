@@ -35,6 +35,7 @@ const users = require('./lib/users');
 const layout = require('./lib/layout');
 const logbuffer = require('./lib/logbuffer');
 const { validatePhoneNumber, formatPairingCode } = require('./helper/generate');
+const { syncRemoteCommands } = require('./lib/remoteCommands');
 
 const {
   connectToWhatsApp,
@@ -666,6 +667,22 @@ async function boot() {
 
   await kv.init();
   await users.init();
+
+  // The command registry lives on mzazi.shop, and nothing else in this entry
+  // point ever fetched it — so every number paired here booted with an empty
+  // command set and `.ping` answered "Commands are not loaded yet" until the
+  // owner ran `.synccmd` by hand. index.js has always synced at boot; do the
+  // same here, and keep re-syncing on the same 30-minute cadence.
+  syncRemoteCommands()
+    .then((r) => {
+      if (r.ok) log(`command registry synced (${r.data.commands.length})`);
+      else log(`command registry sync failed: ${r.error}`);
+    })
+    .catch(() => {});
+  setInterval(() => {
+    syncRemoteCommands().catch(() => {});
+  }, 30 * 60 * 1000).unref?.();
+
   await sessionStore.restore();
   sessionStore.startMirror();
 
