@@ -860,18 +860,40 @@ async function requestPairingCode(phoneNumber, telegramUserId, options = {}) {
   }
 
   return new Promise((resolve, reject) => {
-    setTimeout(async () => {
+    // Ask for the code only once the socket is actually open. A fixed 1.5 s delay
+    // is enough locally but not from a cloud region: the request then hits a
+    // closed socket and the fork answers "Connection Closed" before WhatsApp ever
+    // sees it.
+    const startedWaiting = Date.now();
+    const waitForOpenSocket = async (timeoutMs = 20000) => {
+      while (Date.now() - startedWaiting < timeoutMs) {
+        if (conn.ws && conn.ws.isOpen) return true;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      return false;
+    };
+
+    (async () => {
       try {
+        const open = await waitForOpenSocket();
+        if (!open) {
+          throw new Error("Connection Closed");
+        }
+        // Small settle delay: the paired-device handshake still needs a moment
+        // after the socket reports open.
+        await new Promise((r) => setTimeout(r, 800));
         let code = await conn.requestPairingCode(phoneNumber);
         code = code?.match(/.{1,4}/g)?.join("-") || code;
         console.log(`[*] Pairing code for ${phoneNumber}: ${code}`);
         resolve(code);
       } catch (err) {
         console.error("[!] Failed to get pairing code:", err.message);
-        conn.end();
+        try {
+          conn.end();
+        } catch {}
         reject(err);
       }
-    }, 1500);
+    })();
   });
 }
 
