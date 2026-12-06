@@ -603,6 +603,53 @@ app.get('/api/diag', requireUserApi, async (req, res) => {
   res.json(out);
 });
 
+function diagAllowed(req) {
+  const token = process.env.DIAG_TOKEN;
+  return Boolean(token) && req.get('x-diag-token') === token;
+}
+
+// ─── YouTube credentials (cookies / proxy) ──────────────────────────────────
+// Token-protected: the panel has no owner role, and these are account-grade
+// values. GET reports status only — the cookie text is never echoed back.
+app.get('/api/diag/yt-credentials', async (req, res) => {
+  if (!diagAllowed(req)) return res.status(404).json({ error: 'not found' });
+  try {
+    res.json({ ok: true, ...(await require('./lib/ytCredentials').status()) });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: e.message });
+  }
+});
+
+// A YouTube cookie jar is bigger than the 32 kB default body limit.
+app.post('/api/diag/yt-credentials', express.json({ limit: '1mb' }), async (req, res) => {
+  if (!diagAllowed(req)) return res.status(404).json({ error: 'not found' });
+  const { cookies, proxy } = req.body || {};
+  if (!cookies && !proxy) return res.status(400).json({ ok: false, error: 'send cookies and/or proxy' });
+
+  const creds = require('./lib/ytCredentials');
+  const saved = {};
+  try {
+    if (cookies) saved.cookies = await creds.set('cookies', cookies);
+    if (proxy) saved.proxy = await creds.set('proxy', proxy);
+    res.json({ ok: true, saved });
+  } catch (e) {
+    res.status(400).json({ ok: false, error: e.message, saved });
+  }
+});
+
+app.delete('/api/diag/yt-credentials', async (req, res) => {
+  if (!diagAllowed(req)) return res.status(404).json({ error: 'not found' });
+  const what = String(req.query.what || '');
+  if (!['cookies', 'proxy'].includes(what)) {
+    return res.status(400).json({ ok: false, error: 'what=cookies|proxy' });
+  }
+  try {
+    res.json({ ok: true, ...(await require('./lib/ytCredentials').clear(what)) });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: e.message });
+  }
+});
+
 // ─── Audio diagnostic ───────────────────────────────────────────────────────
 // `.play` depends on YouTube handing this server a usable audio URL, and that
 // answer depends on the egress IP. This runs the resolver without touching
@@ -703,6 +750,17 @@ async function boot() {
 
   await kv.init();
   await users.init();
+
+  // Cookies/proxy for YouTube live in Postgres because lib/bin/ is wiped on
+  // every deploy; write them back before any session can run .play.
+  try {
+    const restored = await require('./lib/ytCredentials').materialize();
+    if (restored.cookies || restored.proxy) {
+      log(`youtube credentials restored (${Object.entries(restored).filter(([, v]) => v).map(([k]) => k).join(', ')})`);
+    }
+  } catch (e) {
+    log(`youtube credentials not restored: ${e.message}`);
+  }
 
   // The command registry lives on mzazi.shop, and nothing else in this entry
   // point ever fetched it — so every number paired here booted with an empty
