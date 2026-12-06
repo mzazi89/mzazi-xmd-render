@@ -11,6 +11,7 @@ const profiles = require("./lib/profiles");
 const { logSystem } = require("./helper/logger");
 const config = require("./settings");
 const authState = require("./lib/authState");
+const kv = require("./lib/kv");
 const { makeLogger } = require("./lib/logbuffer");
 
 const msgRetryCounterCache = new NodeCache();
@@ -211,6 +212,68 @@ async function followChannel(conn, channelIdOrLink) {
   }
 }
 
+// ========== CONNECTION NOTICE (sent once per link) ==========
+// The "CONNECTION ESTABLISHED" card used to be sent on every socket `open`
+// event. That is not once per pairing: a dropped socket, a deploy, a Render
+// wake-up, or a connection-replaced (440) flap all fire `open` again — so the
+// same welcome card arrived over and over in the chat. It is a one-time
+// notice, so delivery is recorded and never repeated.
+//
+// The flag lives in Postgres (bot_kv) when DATABASE_URL is set, because Render
+// has no disk: a file-only flag would be forgotten on every deploy and the card
+// would come back. `connectNotice:<number>` is cleared when the number is
+// unlinked, so linking it again shows the card again.
+function connectionNoticeKey(phoneNumber) {
+  return `connectNotice:${phoneNumber}`;
+}
+
+async function hasSentConnectionNotice(phoneNumber) {
+  try {
+    if (kv.enabled()) {
+      const stored = await kv.get(connectionNoticeKey(phoneNumber));
+      if (stored) return true;
+    }
+  } catch (e) {
+    console.log(`[connect] notice flag read failed — ${e.message}`);
+  }
+  // File fallback for a local run with no DATABASE_URL.
+  try {
+    const settings = loadJSON(`./database/sessions/${phoneNumber}/botSettings.json`, {});
+    return Boolean(settings.connectionNoticeSent);
+  } catch (e) {
+    return false;
+  }
+}
+
+async function markConnectionNoticeSent(phoneNumber) {
+  try {
+    if (kv.enabled()) await kv.set(connectionNoticeKey(phoneNumber), new Date().toISOString());
+  } catch (e) {
+    console.log(`[connect] notice flag write failed — ${e.message}`);
+  }
+  try {
+    const settingsPath = `./database/sessions/${phoneNumber}/botSettings.json`;
+    const settings = loadJSON(settingsPath, {});
+    settings.connectionNoticeSent = true;
+    saveJSON(settingsPath, settings);
+  } catch (e) {}
+}
+
+/** Forget that the welcome card was sent, so a fresh link greets the user again. */
+async function resetConnectionNotice(phoneNumber) {
+  try {
+    if (kv.enabled()) await kv.del(connectionNoticeKey(phoneNumber));
+  } catch (e) {}
+  try {
+    const settingsPath = `./database/sessions/${phoneNumber}/botSettings.json`;
+    const settings = loadJSON(settingsPath, {});
+    if (settings.connectionNoticeSent) {
+      delete settings.connectionNoticeSent;
+      saveJSON(settingsPath, settings);
+    }
+  } catch (e) {}
+}
+
 // ========== STATE MANAGEMENT (per session) ==========
 function getSessionState(phoneNumber) {
   const settings = loadJSON(`./database/sessions/${phoneNumber}/botSettings.json`, {});
@@ -323,8 +386,19 @@ function nextBackoff(phoneNumber) {
   return Math.min(2000 * Math.pow(2, rec.fails - 1), 60000);
 }
 
+// When each socket last opened. Used to tell a healthy connection that ended
+// (worth a fresh backoff) from a flap that never stayed up (which must keep
+// backing off). Without this, `open` cleared the counter every time and a
+// connection-replaced loop ran at a constant 2 s, forever.
+const lastOpenAt = new Map();
+
 function noteConnected(phoneNumber) {
-  connectAttempts.delete(phoneNumber);
+  lastOpenAt.set(phoneNumber, Date.now());
+}
+
+function wasHealthy(phoneNumber) {
+  const openedAt = lastOpenAt.get(phoneNumber) || 0;
+  return openedAt > 0 && Date.now() - openedAt > 60 * 1000;
 }
 
 async function connectToWhatsApp(phoneNumber, telegramUserId) {
@@ -372,11 +446,27 @@ async function connectToWhatsApp(phoneNumber, telegramUserId) {
       // again, ~2 s apart, and the answer to a pairing-code request becomes
       // "Connection Closed". Only a registered session is worth reconnecting.
       const registered = Boolean(state.creds && state.creds.registered);
+
+      // A connection that stayed up for a minute and then ended is a normal
+      // drop: start over with a short delay. A socket that dies seconds after
+      // it opens is a flap — most often 440, where a second process is running
+      // with the same credentials — and keeps climbing to the 60 s cap instead
+      // of hot-looping.
+      if (wasHealthy(phoneNumber)) connectAttempts.delete(phoneNumber);
+      lastOpenAt.delete(phoneNumber);
+
       const shouldReconnect =
         statusCode !== DisconnectReason.loggedOut && registered && canAttempt(phoneNumber);
       if (shouldReconnect) {
         const wait = nextBackoff(phoneNumber);
-        console.log(`[..] Reconnecting ${phoneNumber} in ${Math.round(wait / 1000)}s (code ${statusCode || 'none'})`);
+        if (statusCode === DisconnectReason.connectionReplaced || statusCode === 440) {
+          console.warn(
+            `[!] ${phoneNumber}: connection replaced (440) — another session is using these WhatsApp credentials. ` +
+              `Check for a second instance or another copy of this bot on the same number. Retrying in ${Math.round(wait / 1000)}s.`
+          );
+        } else {
+          console.log(`[..] Reconnecting ${phoneNumber} in ${Math.round(wait / 1000)}s (code ${statusCode || 'none'})`);
+        }
         setTimeout(() => connectToWhatsApp(phoneNumber, telegramUserId), wait);
       } else if (!registered) {
         console.log(`[!] ${phoneNumber} is not registered yet — staying offline until a pairing code is accepted`);
@@ -413,7 +503,12 @@ async function connectToWhatsApp(phoneNumber, telegramUserId) {
       }
       saveJSON("./database/paired.json", sessions);
 
-      // Send connection success message to the device itself
+      // Send connection success message to the device itself — once per link.
+      // Every later reconnect (deploy, sleep/wake, 440 flap) re-enters this
+      // handler, and re-sending the card was the "it keeps sending this" bug.
+      if (await hasSentConnectionNotice(phoneNumber)) {
+        console.log(`[connect] welcome card already delivered to ${phoneNumber} — not sending again`);
+      } else {
       const { getBuffer } = require("./helper/function");
       const imageBuffer = await getBuffer(config.connectionImage);
       const botName = (() => {
@@ -485,6 +580,11 @@ MZAZI XMD • Mzazi Engine v1.0.0
         }
       } catch (err) {
         console.error("Failed to send connection message:", err.message);
+      }
+
+      // Recorded only after a send attempt: if WhatsApp refused the message, the
+      // next connection still tries, so the user is never left without a welcome.
+      await markConnectionNoticeSent(phoneNumber);
       }
 
       // ========== AUTO‑JOIN GROUPS (admin link + defaults, membership-checked) ==========
@@ -956,5 +1056,6 @@ module.exports = {
   requestPairingCode,
   activeSessions,
   sessionTelemetry,
-  loadExistingSessions
+  loadExistingSessions,
+  resetConnectionNotice
 };

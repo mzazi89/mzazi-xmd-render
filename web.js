@@ -42,6 +42,7 @@ const {
   requestPairingCode,
   activeSessions,
   sessionTelemetry,
+  resetConnectionNotice,
 } = require('./whatsapp');
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
@@ -173,6 +174,9 @@ async function wipeSession(number) {
     await kv.del(`auth:${number}:creds`).catch(() => {});
     await kv.del(`auth:${number}:keys`).catch(() => {});
   }
+  // Unlinking forgets that the welcome card was delivered, so linking the same
+  // number again greets the user once rather than staying silent forever.
+  await resetConnectionNotice(number).catch(() => {});
   try {
     fs.rmSync(`./database/sessions/${number}`, { recursive: true, force: true });
   } catch {}
