@@ -30720,7 +30720,7 @@ return;
             break;
             case 'play': {
     // ─────────── resolve AIRich ───────────
-    const _AIRich = require('mzazibaileys')
+    const _AIRich = require('./MessageBuilderNew.js')
 
     const axios = require('axios')
     const yt = require('./lib/connection/youtube')
