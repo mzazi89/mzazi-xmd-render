@@ -33,6 +33,7 @@ const authState = require('./lib/authState');
 const sessionStore = require('./lib/sessionStore');
 const users = require('./lib/users');
 const layout = require('./lib/layout');
+const logbuffer = require('./lib/logbuffer');
 const { validatePhoneNumber, formatPairingCode } = require('./helper/generate');
 
 const {
@@ -52,10 +53,11 @@ const ALLOW_SIGNUP = String(process.env.ALLOW_SIGNUP || '1') !== '0';
 const MEMORY_LIMIT_MB = Math.max(200, parseInt(process.env.MEMORY_LIMIT_MB || '430', 10));
 const COOKIE = 'xmd_session';
 
-// A WhatsApp pairing code is good for a couple of minutes. Anything older is
-// dead on arrival at the phone, so it is never shown again after this.
-const PAIR_TTL_MS = 120 * 1000;
-const PAIR_REUSE_MS = 60 * 1000;
+// WhatsApp's pairing codes go stale in about a minute: typing one late is
+// answered with "Couldn't link device — get a new code". Show that truth rather
+// than a comfortable two minutes.
+const PAIR_TTL_MS = 60 * 1000;
+const PAIR_REUSE_MS = 20 * 1000;
 
 const startedAt = Date.now();
 
@@ -574,6 +576,62 @@ app.get('/api/diag', requireUserApi, async (req, res) => {
     out.users = 'error: ' + e.message.split('\n')[0];
   }
   res.json(out);
+});
+
+// ─── Pairing diagnostic ─────────────────────────────────────────────────────
+// Runs one real pairing attempt against a number and returns what the WhatsApp
+// socket said while doing it. Guarded by DIAG_TOKEN because it can be pointed at
+// any number.
+app.get('/api/diag/pair', async (req, res) => {
+  const token = String(process.env.DIAG_TOKEN || '');
+  if (!token || req.get('x-diag-token') !== token) return res.status(404).json({ error: 'not found' });
+
+  const phone = validatePhoneNumber(String(req.query.phone || '').replace(/[^0-9]/g, ''));
+  if (!phone) return res.status(400).json({ error: 'phone required' });
+
+  logbuffer.drain();
+  const updates = [];
+  const started = Date.now();
+  let conn = null;
+
+  try {
+    const code = await requestPairingCode(phone, null, {
+      notifyTelegram: false,
+      onSocket: (socket) => {
+        conn = socket;
+        socket.ev.on('connection.update', (u) => {
+          updates.push({
+            at: Date.now() - started,
+            connection: u.connection || null,
+            statusCode: u.lastDisconnect?.error?.output?.statusCode || null,
+            reason: u.lastDisconnect?.error?.message || null,
+            qr: Boolean(u.qr),
+          });
+        });
+      },
+    });
+
+    // Give the socket time to log whatever the server answered.
+    await sleep(6000);
+
+    res.json({
+      ok: true,
+      phone,
+      code,
+      socketOpen: Boolean(conn && conn.ws && conn.ws.isOpen),
+      updates,
+      log: logbuffer.tail(60),
+    });
+  } catch (e) {
+    res.status(502).json({
+      ok: false,
+      phone,
+      error: e.message,
+      statusCode: e.output?.statusCode || null,
+      updates,
+      log: logbuffer.tail(60),
+    });
+  }
 });
 
 app.use((req, res) => res.status(404).json({ error: 'not found' }));

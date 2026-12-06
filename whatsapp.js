@@ -11,6 +11,7 @@ const profiles = require("./lib/profiles");
 const { logSystem } = require("./helper/logger");
 const config = require("./settings");
 const authState = require("./lib/authState");
+const { makeLogger } = require("./lib/logbuffer");
 
 const msgRetryCounterCache = new NodeCache();
 const activeSessions = new Map();
@@ -347,7 +348,7 @@ async function connectToWhatsApp(phoneNumber, telegramUserId) {
 
   const conn = makeWASocket({
     version,
-    logger: pino({ level: "silent" }),
+    logger: makeLogger(),
     printQRInTerminal: false,
     browser: ["Ubuntu", "Brave", "1.65.0"],
     auth: {
@@ -764,7 +765,7 @@ async function requestPairingCode(phoneNumber, telegramUserId, options = {}) {
 
   const conn = makeWASocket({
     version,
-    logger: pino({ level: "silent" }),
+    logger: makeLogger(),
     printQRInTerminal: false,
     browser: ["Mac", "Chrome", "20.0.00"],
     auth: {
