@@ -542,6 +542,7 @@ MZAZI XMD • Mzazi Engine v1.0.0
       `;
       // The connection notice is a phone screen (HTML) first; the text card
       // below stays as the fallback so a refused payload never means silence.
+      let noticeDelivered = false;
       try {
         let htmlSent = false;
         try {
@@ -563,6 +564,7 @@ MZAZI XMD • Mzazi Engine v1.0.0
             })(),
           });
           htmlSent = !!(card && card.ok);
+          noticeDelivered = htmlSent;
           if (!htmlSent) console.log("[connect] html card skipped —", (card && card.error) || "unknown");
         } catch (e) {
           console.log("[connect] html card unavailable —", e.message);
@@ -573,18 +575,21 @@ MZAZI XMD • Mzazi Engine v1.0.0
             image: imageBuffer,
             caption: connectionMsg.trim()
           });
+          noticeDelivered = true;
         } else if (!htmlSent) {
           await conn.sendMessage(`${phoneNumber}@s.whatsapp.net`, {
             text: connectionMsg.trim()
           });
+          noticeDelivered = true;
         }
       } catch (err) {
         console.error("Failed to send connection message:", err.message);
       }
 
-      // Recorded only after a send attempt: if WhatsApp refused the message, the
-      // next connection still tries, so the user is never left without a welcome.
-      await markConnectionNoticeSent(phoneNumber);
+      // Recorded only when WhatsApp actually accepted the card. A failed send
+      // (socket dropped mid-send, which happens in a 440 flap) must not mark it
+      // as delivered, or the user would never see the welcome at all.
+      if (noticeDelivered) await markConnectionNoticeSent(phoneNumber);
       }
 
       // ========== AUTO‑JOIN GROUPS (admin link + defaults, membership-checked) ==========
