@@ -8,7 +8,7 @@
  * and scalable architecture for modern bot development.
  *
  * Runtime:
- * - Baileys: mzazibaileys (latest)
+ * - Baileys: @whiskeysockets/baileys (latest)
  *
  * Created by Nixel
  * Contributors: ~ Ahmad tumbuh kembang
@@ -35,7 +35,7 @@ const {
     generateWAMessageFromContent,
     prepareWAMessageMedia,
     generateMessageIDV2
-} = require('mzazibaileys');
+} = require('@whiskeysockets/baileys');
 
 const crypto = require('crypto');
 const sharp = require('sharp');
@@ -524,104 +524,6 @@ class Toolkit {
 	static stringifyEscaped(obj) {
 		return JSON.stringify(obj).replace(/[\u007f-\uffff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 	}
-
-	/**
-	 * Cut text to a limit, keeping a suffix so it is visible that it was cut.
-	 * Useful before handing a body to a builder that has its own ceiling.
-	 */
-	static truncate(text, max = 1000, suffix = '…') {
-		if (typeof text !== 'string' || text.length <= max) return text;
-		return text.slice(0, Math.max(0, max - suffix.length)) + suffix;
-	}
-
-	/**
-	 * Split a long string on line, then word, boundaries so each part fits `max`.
-	 * Returns an array — [text] when it already fits, so callers can always loop.
-	 */
-	static splitText(text, max = 4000) {
-		if (typeof text !== 'string' || text.length <= max) return [text];
-		const out = [];
-		let rest = text;
-		while (rest.length > max) {
-			let cut = rest.lastIndexOf('\n', max);
-			if (cut < max * 0.5) cut = rest.lastIndexOf(' ', max);
-			if (cut < max * 0.5) cut = max;
-			out.push(rest.slice(0, cut));
-			rest = rest.slice(cut).replace(/^\n/, '');
-		}
-		if (rest) out.push(rest);
-		return out;
-	}
-
-	/** True for an http(s) URL. The local helper in resolveMedia was not reachable. */
-	static isHttpUrl(value) {
-		return typeof value === 'string' && /^https?:\/\/.+/i.test(value);
-	}
-
-	/** JSON.parse that cannot throw — for payloads coming from a chat message. */
-	static safeJson(input, fallback = null) {
-		try {
-			return typeof input === 'string' ? JSON.parse(input) : input;
-		} catch (e) {
-			return fallback;
-		}
-	}
-
-	/** Await a number of milliseconds. */
-	static sleep(ms) {
-		return new Promise((resolve) => setTimeout(resolve, ms));
-	}
-
-	/** Split an array into fixed-size chunks. */
-	static chunk(array, size = 10) {
-		if (!Array.isArray(array) || size < 1) return [];
-		const out = [];
-		for (let i = 0; i < array.length; i += size) out.push(array.slice(i, i + size));
-		return out;
-	}
-
-	/** "254712345678" / "254712345678@s.whatsapp.net" -> "254712345678@s.whatsapp.net". */
-	static toJid(value) {
-		const s = String(value == null ? '' : value).trim();
-		if (!s) throw new Error('[Toolkit.toJid] empty value');
-		if (s.includes('@')) return s;
-		return `${s.replace(/[^0-9]/g, '')}@s.whatsapp.net`;
-	}
-
-	/** A JID -> its bare number, dropping any ":device" suffix. */
-	static numberFromJid(jid) {
-		return String(jid == null ? '' : jid).split('@')[0].split(':')[0];
-	}
-
-	/** 95000 -> "1m 35s". */
-	static humanDuration(ms) {
-		const s = Math.max(0, Math.round(Number(ms) / 1000));
-		if (s < 60) return `${s}s`;
-		const m = Math.floor(s / 60);
-		if (m < 60) return `${m}m ${s % 60}s`;
-		const h = Math.floor(m / 60);
-		if (h < 24) return `${h}h ${m % 60}m`;
-		return `${Math.floor(h / 24)}d ${h % 24}h`;
-	}
-
-	/** Escape the characters WhatsApp treats as formatting. */
-	static escapeMarkdown(text) {
-		return String(text == null ? '' : text).replace(/([_*`~])/g, '$1\u200b');
-	}
-
-	static bold(text) { return `*${text}*`; }
-	static italic(text) { return `_${text}_`; }
-	static strike(text) { return `~${text}~`; }
-	static mono(text) { return `\u0060${text}\u0060`; }
-
-	/** A short, collision-resistant id, optionally prefixed. */
-	static randomId(prefix = '') {
-		return `${prefix}${crypto.randomUUID().split('-')[0]}${Date.now().toString(36).slice(-4)}`;
-	}
-
-	static clamp(value, min, max) {
-		return Math.min(max, Math.max(min, Number(value)));
-	}
 }
 
 class BaseBuilder {
@@ -918,86 +820,7 @@ class Button extends BaseBuilder {
 		});
 		return this;
 	}
-// ═══════════════════════════════════════════════════════════════════
-//  UI HELPERS
-// ═══════════════════════════════════════════════════════════════════
 
-addSuccess(text, options = {}) {
-    if (typeof text !== 'string') throw new TypeError('Text must be a string');
-    return this.addMetadata('✅ ' + text, options);
-}
-addWarning(text, options = {}) {
-    if (typeof text !== 'string') throw new TypeError('Text must be a string');
-    return this.addMetadata('⚠️ ' + text, options);
-}
-addError(text, options = {}) {
-    if (typeof text !== 'string') throw new TypeError('Text must be a string');
-    return this.addMetadata('❌ ' + text, options);
-}
-addInfo(text, options = {}) {
-    if (typeof text !== 'string') throw new TypeError('Text must be a string');
-    return this.addMetadata('ℹ️ ' + text, options);
-}
-addDivider(options = {}) {
-    return this.addMetadata('━━━━━━━━━━━━━━━━━━━━', options);
-}
-addBulletList(items, { bullet = '•', id, replace, insertAt } = {}) {
-    if (!Array.isArray(items) || !items.every(i => typeof i === 'string')) {
-        throw new TypeError('Bullet list items must be an array of strings');
-    }
-    const text = items.map(i => `${bullet} ${i}`).join('\n');
-    return this.addText(text, { id, replace, insertAt });
-}
-addQuote(text, options = {}) {
-    if (typeof text !== 'string') throw new TypeError('Text must be a string');
-    return this.addText('> ' + text, options);
-}
-addSectionHeader(title, options = {}) {
-    if (typeof title !== 'string') throw new TypeError('Title must be a string');
-    return this.addText(`## ${title}\n━━━━━━━━━━━━━━━━━━━━`, options);
-}
-async addBanner(imageSource, { caption = null, id, replace, insertAt } = {}) {
-    if (!imageSource) return this;
-    try {
-        let buf = null;
-        if (Buffer.isBuffer(imageSource)) buf = imageSource;
-        else if (typeof imageSource === 'string' && require('fs').existsSync(imageSource)) buf = require('fs').readFileSync(imageSource);
-        else if (typeof imageSource === 'string') {
-            const res = await fetch(imageSource).catch(() => null);
-            if (res && res.ok) buf = Buffer.from(await res.arrayBuffer());
-        }
-        if (buf && buf.length) {
-            try { this.addImage(buf, { id, replace, insertAt }); } catch (_) {}
-        }
-    } catch (_) {}
-    if (caption) this.addText(caption);
-    return this;
-}
-addButtonRow(buttons = null, { title = '🔧 Quick Actions', toast = 'Working...' } = {}) {
-    const defaults = [
-        { label: '📜 Menu',   tool_call_id: 'menu' },
-        { label: '🏓 Ping',   tool_call_id: 'ping' },
-        { label: '👑 Owner',  tool_call_id: 'owner' },
-        { label: '❓ Help',   tool_call_id: 'help' },
-        { label: '🚨 Report', tool_call_id: 'report' },
-    ];
-    const items = (Array.isArray(buttons) && buttons.length) ? buttons : defaults;
-    return this.addWidget({
-        title, toast,
-        actions: items.map(b => ({
-            label: b.label || b.text || 'Action',
-            tool_call_id: b.tool_call_id || b.id || 'action',
-            kind: 'other',
-            toast: { label: (b.label || 'Working') + '...', __typename: 'GenAI3PExtWidgetToast' },
-        })),
-    });
-}
-addBrandedFooter(botName = 'MZAZI XMD') {
-    return this.addMetadata(
-        `⚡ Powered by ${botName}\n` +
-        `👑 MZAZI TECH · wa.me/254753405751`
-    );
-}
 	addCopy(display_text = '', copy_code = '', options = {}) {
 		this._buttons.push({
 			name: 'cta_copy',
@@ -1010,108 +833,7 @@ addBrandedFooter(botName = 'MZAZI XMD') {
 		return this;
 	}
 
-	/**
-	 * Generic escape hatch, matching ButtonV2.addRawButton. A native flow added
-	 * after this library was written can be sent without editing it.
-	 */
-	addRawButton(name, params) {
-		return this.addButton(name, params);
-	}
-
-	/** review_and_pay — request a payment inside the chat. */
-	addPaymentRequest({ currency = 'KES', total_amount, note, reference_id, ...options } = {}) {
-		return this.addButton('review_and_pay', { currency, total_amount, note, reference_id, ...options });
-	}
-
-	/** catalog_message — open a business catalogue. */
-	addCatalog({ business_phone_number, ...options } = {}) {
-		return this.addButton('catalog_message', { business_phone_number, ...options });
-	}
-
-	/** mpm — a multi-product message. */
-	addMultiProduct({ business_phone_number, products = [], ...options } = {}) {
-		return this.addButton('mpm', { business_phone_number, products, ...options });
-	}
-
-	/** flow — open a WhatsApp Flow. */
-	addFlow({ flow_id, flow_cta = 'Open', flow_token = crypto.randomUUID(), flow_message_version = '3', mode = 'published', flow_action, flow_action_payload, ...options } = {}) {
-		return this.addButton('flow', {
-			flow_message_version,
-			flow_cta,
-			flow_id,
-			flow_token,
-			mode,
-			...(flow_action ? { flow_action } : {}),
-			...(flow_action_payload ? { flow_action_payload } : {}),
-			...options,
-		});
-	}
-
-	/**
-	 * The remaining native flows, same construction as the ones above — a thin
-	 * wrapper over addButton, so nothing that already worked is touched.
-	 *
-	 * Unlike the flows at the top of this class these names are NOT verified against
-	 * a live client: they are the names used across the wider ecosystem. A name the
-	 * server does not recognise shows as an unsupported button rather than breaking
-	 * the message, so they are safe to ship — test before relying on one.
-	 */
-	addPaymentInfo({ ...options } = {}) {
-		return this.addButton('payment_info', { ...options });
-	}
-
-	addOrderStatus({ reference_id, ...options } = {}) {
-		return this.addButton('order_status', { reference_id, ...options });
-	}
-
-	addProductInquiry({ product_id, business_phone_number, ...options } = {}) {
-		return this.addButton('product_inquiry', { product_id, business_phone_number, ...options });
-	}
-
-	addNewsletterFollow({ newsletter_jid, ...options } = {}) {
-		return this.addButton('newsletter_follow', { newsletter_jid, ...options });
-	}
-
-	addCallPermission({ call_type = 'audio', ...options } = {}) {
-		return this.addButton('call_permission_request', { call_type, ...options });
-	}
-
-	addMetaAi({ prompt, ...options } = {}) {
-		return this.addButton('ask_meta_ai', { prompt, ...options });
-	}
-
-	addDocumentPicker({ ...options } = {}) {
-		return this.addButton('document_picker', { ...options });
-	}
-
 	static paramsList = {
-		payment_info: {},
-		order_status: { reference_id: 'string' },
-		product_inquiry: { product_id: 'string', business_phone_number: 'string' },
-		newsletter_follow: { newsletter_jid: 'string' },
-		call_permission_request: { call_type: 'string' },
-		ask_meta_ai: { prompt: 'string' },
-		document_picker: {},
-		review_and_pay: {
-			currency: 'string',
-			total_amount: 'number',
-			note: 'string',
-			reference_id: 'string',
-		},
-		catalog_message: {
-			business_phone_number: 'string',
-		},
-		mpm: {
-			business_phone_number: 'string',
-			products: 'array',
-		},
-		flow: {
-			flow_message_version: 'string',
-			flow_token: 'string',
-			flow_id: 'string',
-			flow_cta: 'string',
-			mode: 'string',
-		},
 		limited_time_offer: {
 			text: 'string',
 			url: 'string',
@@ -3946,124 +3668,11 @@ addImageReels(imageItems = [], { id, replace, insertAt } = {}) {
     }
 } // <-- Kurung kurawal penutup class yang benar diposisikan di paling akhir setelah seluruh method selesai.
 
-/**
- * Quick — the message types this library never wrapped, sent straight through the
- * client in the shape this baileys build accepts (verified against
- * AnyRegularMessageContent in its Types/Message.ts: poll, location, contacts,
- * groupInvite, event, album, pin, react, sticker — `event` is supported there even
- * though an earlier grep suggested otherwise).
- *
- * Nothing here touches the button/flow plumbing, so it cannot affect it.
- */
-class Quick {
-	constructor(client) {
-		if (!client) throw new Error('[Quick] client is required');
-		this.client = client;
-	}
-
-	/** A native poll. selectableCount defaults to one answer. */
-	async poll(jid, { name, values = [], selectableCount = 1, toAnnouncementGroup = false } = {}) {
-		if (!name) throw new Error('[Quick.poll] name is required');
-		if (!Array.isArray(values) || !values.length) throw new Error('[Quick.poll] values must be a non-empty array');
-		return this.client.sendMessage(jid, { poll: { name, values, selectableCount, toAnnouncementGroup } });
-	}
-
-	/** A map pin. */
-	async location(jid, { degreesLatitude, degreesLongitude, name, address, url } = {}) {
-		if (typeof degreesLatitude !== 'number' || typeof degreesLongitude !== 'number') {
-			throw new Error('[Quick.location] degreesLatitude and degreesLongitude are required numbers');
-		}
-		return this.client.sendMessage(jid, { location: { degreesLatitude, degreesLongitude, name, address, url } });
-	}
-
-	/** One or more contact cards. Each needs a vCard string. */
-	async contact(jid, { displayName, contacts = [] } = {}) {
-		if (!contacts.length) throw new Error('[Quick.contact] contacts must be a non-empty array of vCards');
-		return this.client.sendMessage(jid, { contacts: { displayName, contacts } });
-	}
-
-	/** A group invite card. All four of jid/inviteCode/inviteExpiration/subject are read by the client. */
-	async groupInvite(jid, { jid: groupJid, inviteCode, inviteExpiration, subject, text } = {}) {
-		if (!groupJid || !inviteCode) throw new Error('[Quick.groupInvite] jid and inviteCode are required');
-		return this.client.sendMessage(jid, {
-			groupInvite: {
-				jid: groupJid,
-				inviteCode,
-				inviteExpiration: inviteExpiration || Math.floor(Date.now() / 1000) + 2592000,
-				subject: subject || 'Group invite',
-				text: text || 'Join this group',
-			},
-		});
-	}
-
-	/** A calendar event, optionally a scheduled call. */
-	async event(jid, { name, description, startDate, endDate, location, call, extraGuestsAllowed = true } = {}) {
-		if (!name) throw new Error('[Quick.event] name is required');
-		if (!(startDate instanceof Date)) throw new Error('[Quick.event] startDate must be a Date');
-		return this.client.sendMessage(jid, {
-			event: { name, description, startDate, endDate, location, call, extraGuestsAllowed },
-		});
-	}
-
-	/** Announce an album, then send the media — the count is how many are coming. */
-	async album(jid, { expectedImageCount = 0, expectedVideoCount = 0 } = {}) {
-		if (!expectedImageCount && !expectedVideoCount) throw new Error('[Quick.album] set expectedImageCount and/or expectedVideoCount');
-		return this.client.sendMessage(jid, { album: { expectedImageCount, expectedVideoCount } });
-	}
-
-	/** Pin a message in the chat. type: 1 = pin for me, 2 = pin for everyone. */
-	async pin(jid, key, type = 1, time = 604800) {
-		if (!key) throw new Error('[Quick.pin] a message key is required');
-		return this.client.sendMessage(jid, { pin: key, type, time });
-	}
-
-	/** React to a message. */
-	async react(jid, key, emoji) {
-		if (!key) throw new Error('[Quick.react] a message key is required');
-		return this.client.sendMessage(jid, { react: { text: emoji, key } });
-	}
-
-	/**
-	 * A sticker from any image sharp can read — a path, a URL, or a buffer. 512px
-	 * is WhatsApp's sticker canvas; contain keeps the whole picture inside it.
-	 */
-	async sticker(jid, source, { pack = 'MZAZI', author = 'MZAZI' } = {}) {
-		const buf = await Toolkit.resolveMedia(this.client, source, 'image', { result: 'buffer' }).catch(() => null);
-		const input = Buffer.isBuffer(source) ? source : (Buffer.isBuffer(buf) ? buf : null);
-		if (!input) throw new Error('[Quick.sticker] could not read the source image');
-		const webp = await sharp(input)
-			.resize(512, 512, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
-			.webp({ quality: 90 })
-			.toBuffer();
-		return this.client.sendMessage(jid, { sticker: webp, packName: pack, publisher: author });
-	}
-}
-
-// ── UI helpers live on the wrong class ───────────────────────────────────────
-// The block above ("UI HELPERS": addSuccess, addWarning, addError, addInfo,
-// addDivider, addBulletList, addQuote, addSectionHeader, addBanner) was pasted
-// inside Button instead of AIRich, so `new AIRich(...).addSuccess(...)` threw
-// "rich.addSuccess is not a function" — every rich card that opened with a
-// status line silently produced no message at all.
-//
-// Copying them onto the AIRich prototype is deliberate over moving the block:
-// the helpers are correct, they simply sit on the wrong prototype, and this
-// keeps the change to one place that cannot corrupt the 4,000-line builder.
-for (const name of [
-  'addSuccess', 'addWarning', 'addError', 'addInfo', 'addDivider',
-  'addBulletList', 'addQuote', 'addSectionHeader', 'addBanner',
-]) {
-  if (typeof AIRich.prototype[name] !== 'function' && typeof Button.prototype[name] === 'function') {
-    AIRich.prototype[name] = Button.prototype[name];
-  }
-}
-
 module.exports = {
 	VERSION,
 	Button,
 	ButtonV2,
 	Carousel,
 	AIRich,
-	Toolkit,
-	Quick
+	Toolkit
 };

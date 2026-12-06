@@ -1,4 +1,4 @@
-const { generateWAMessageFromContent, prepareWAMessageMedia } = require('mzazibaileys');
+const { generateWAMessageFromContent, prepareWAMessageMedia } = require('@whiskeysockets/baileys');
 const crypto = require('crypto');
 
 const VERSION = '4.5';
