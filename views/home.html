@@ -1,0 +1,70 @@
+<div class="pageHead">
+  <h1>Welcome back</h1>
+  <p>Sign in confirmed as <b id="who">…</b>. Manage your WhatsApp devices here.</p>
+</div>
+
+<div class="stats">
+  <div class="stat"><b id="statOnline">–</b><span>Devices connected</span></div>
+  <div class="stat"><b id="statSlots">–</b><span>Devices linked / allowed</span></div>
+</div>
+
+<section class="card">
+  <div class="row">
+    <div class="label">Quick actions</div>
+    <span class="pill" id="dbPill">db</span>
+  </div>
+  <div class="ctaRow">
+    <button class="neutral" onclick="location.href='/pair'">Pair a device</button>
+    <button class="neutral" onclick="location.href='/devices'">My devices</button>
+  </div>
+  <p class="hint">Each device is a WhatsApp number linked to this account. One account can hold up to <b id="limit">10</b> devices.</p>
+</section>
+
+<section class="card" id="emptyCard">
+  <div class="label">Status</div>
+  <div class="status">
+    <span class="dot" id="dot"></span>
+    <div>
+      <div class="statusText" id="statusText">Loading…</div>
+      <div class="sub" id="statusSub">—</div>
+    </div>
+  </div>
+</section>
+
+<script>
+(function () {
+  function text(id, v) { var el = document.getElementById(id); if (el) el.textContent = v; }
+  function load() {
+    fetch('/api/state').then(function (r) {
+      if (r.status === 401) { location.replace('/login'); throw new Error('auth'); }
+      return r.json();
+    }).then(function (s) {
+      text('who', s.user.email);
+      text('dbPill', 'db: ' + s.db);
+      var limit = (s.limits && s.limits.numbersPerUser) || 10;
+      var devices = s.devices || [];
+      var online = devices.filter(function (d) { return d.online; }).length;
+      text('statOnline', online);
+      text('statSlots', devices.length + ' / ' + limit);
+      text('limit', limit);
+
+      var dot = document.getElementById('dot');
+      if (online > 0) {
+        dot.className = 'dot on';
+        text('statusText', online + (online === 1 ? ' device connected' : ' devices connected'));
+        text('statusSub', devices.map(function (d) { return '+' + d.number; }).join(', '));
+      } else if (devices.length) {
+        dot.className = 'dot wait';
+        text('statusText', 'Linking…');
+        text('statusSub', 'Waiting for the phone to confirm the pairing code.');
+      } else {
+        dot.className = 'dot';
+        text('statusText', 'No devices yet');
+        text('statusSub', 'Pair your first WhatsApp number to get started.');
+      }
+    }).catch(function () {});
+  }
+  load();
+  setInterval(load, 8000);
+})();
+</script>

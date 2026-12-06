@@ -1,0 +1,28 @@
+<div class="pageHead">
+  <h1>About us</h1>
+  <p>MZAZI XMD is a WhatsApp automation bot built by MZAZI TECH and hosted on Render.</p>
+</div>
+
+<section class="card">
+  <div class="label">What it does</div>
+  <p class="hint" style="margin-top:10px">Link a WhatsApp number once and the bot answers on it: sticker and image tools, downloads, group management, anti-delete, anti-call, auto-read and a long list of prefixed commands. Everything runs on the server — the phone does not have to stay online for the bot to reply.</p>
+</section>
+
+<section class="card">
+  <div class="label">How it is built</div>
+  <ul class="bullets">
+    <li><b>Node.js</b> service on Render, free plan, kept awake by a self-ping.</li>
+    <li><b>WhatsApp linking</b> through the MZAZI BAILEYS fork, pairing-code based — no QR scanning.</li>
+    <li><b>PostgreSQL</b> holds the accounts and the session credentials, so a redeploy never unlinks a number.</li>
+    <li><b>One account, up to 10 devices</b>, each with its own code, status and unlink button.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <div class="label">Our promise</div>
+  <p class="hint" style="margin-top:10px">No personal chats are stored on this dashboard. The panel only keeps what it needs to run the bot: your email, a hashed password, the linked numbers and the WhatsApp credentials required to reconnect.</p>
+  <div class="ctaRow">
+    <button class="neutral" onclick="location.href='/how-to-link'">How to link</button>
+    <button class="neutral" onclick="location.href='/contact'">Contact us</button>
+  </div>
+</section>

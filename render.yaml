@@ -17,6 +17,6 @@ services:
       # Set in the Render dashboard (never in git):
       #   DATABASE_URL     Neon pooler URL  (sessions, auth creds, accounts)
       #   DIRECT_URL       Neon direct URL  (Prisma)
-      #   SIGNUP_CODE      shared invite code required to create an account
-      #   ALLOW_SIGNUP     set to 0 once your account exists
+      #   ALLOW_SIGNUP     1 = open signup, 0 = closed
+      #   NUMBERS_PER_USER devices one account may link (default 10)
       #   MAX_SESSIONS     how many WhatsApp sockets this instance may hold

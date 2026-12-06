@@ -32,6 +32,7 @@ const kv = require('./lib/kv');
 const authState = require('./lib/authState');
 const sessionStore = require('./lib/sessionStore');
 const users = require('./lib/users');
+const layout = require('./lib/layout');
 const { validatePhoneNumber, formatPairingCode } = require('./helper/generate');
 
 const {
@@ -43,11 +44,12 @@ const {
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
 const MAX_SESSIONS = Math.max(1, parseInt(process.env.MAX_SESSIONS || '3', 10));
-const NUMBERS_PER_USER = Math.max(1, parseInt(process.env.NUMBERS_PER_USER || '1', 10));
+const NUMBERS_PER_USER = Math.max(1, parseInt(process.env.NUMBERS_PER_USER || '10', 10));
 const ALLOW_SIGNUP = String(process.env.ALLOW_SIGNUP || '1') !== '0';
-// Optional shared invite code: without it, anyone who finds the URL can create an
-// account and pair a number onto your free instance.
-const SIGNUP_CODE = (process.env.SIGNUP_CODE || '').trim();
+// Each linked number keeps a WhatsApp socket alive. Ten of those do not fit in the
+// free plan's 512 MB, so new pairings stop before the process is killed and every
+// device goes offline with it.
+const MEMORY_LIMIT_MB = Math.max(200, parseInt(process.env.MEMORY_LIMIT_MB || '430', 10));
 const COOKIE = 'xmd_session';
 
 // A WhatsApp pairing code is good for a couple of minutes. Anything older is
@@ -229,7 +231,7 @@ app.get('/health', async (req, res) => {
   res.json({
     status: 'ok',
     service: 'MZAZI XMD',
-    version: '1.1.0',
+    version: '1.2.0',
     uptime: Math.floor((Date.now() - startedAt) / 1000),
     db: kv.enabled() ? (kv.initError() ? 'error' : 'postgres') : 'none',
     keepAlive: SELF_URL || null,
@@ -239,34 +241,39 @@ app.get('/health', async (req, res) => {
 });
 
 // ─── Pages ───────────────────────────────────────────────────────────────────
-const page = (file) => (req, res) => res.sendFile(path.join(__dirname, 'public', file));
+// Every page uses views/layout.html (top bar, hamburger drawer, footer), so the
+// chrome cannot drift between pages.
+function pageRoute(name, options = {}) {
+  const needsAuth = Boolean(options.auth);
+  return (req, res, next) => {
+    currentUser(req)
+      .then((user) => {
+        if (needsAuth && !user) return res.redirect('/login');
+        if (!needsAuth && user && (name === 'login' || name === 'signup')) return res.redirect('/');
+        layout.render(res, name, { user });
+      })
+      .catch(next);
+  };
+}
 
-app.get('/login', (req, res, next) => {
-  currentUser(req)
-    .then((user) => (user ? res.redirect('/') : page('login.html')(req, res)))
-    .catch(next);
-});
-
-app.get('/signup', (req, res, next) => {
-  currentUser(req)
-    .then((user) => (user ? res.redirect('/') : page('signup.html')(req, res)))
-    .catch(next);
-});
-
-app.get('/', requireUserPage, (req, res) => res.sendFile(path.join(__dirname, 'public', 'dashboard.html')));
+app.get('/', pageRoute('home', { auth: true }));
+app.get('/pair', pageRoute('pair', { auth: true }));
+app.get('/devices', pageRoute('devices', { auth: true }));
+app.get('/login', pageRoute('login'));
+app.get('/signup', pageRoute('signup'));
+app.get('/how-to-link', pageRoute('how-to-link'));
+app.get('/about', pageRoute('about'));
+app.get('/contact', pageRoute('contact'));
 
 // ─── Auth API ────────────────────────────────────────────────────────────────
 app.get('/api/auth/config', (req, res) => {
-  res.json({ signup: ALLOW_SIGNUP, needsCode: Boolean(SIGNUP_CODE) });
+  res.json({ signup: ALLOW_SIGNUP });
 });
 
 app.post('/api/auth/signup', async (req, res) => {
   if (!ALLOW_SIGNUP) return res.status(403).json({ error: 'Signups are closed on this deployment.' });
   const email = String((req.body && req.body.email) || '');
   const password = String((req.body && req.body.password) || '');
-  if (SIGNUP_CODE && String((req.body && req.body.code) || '').trim() !== SIGNUP_CODE) {
-    return res.status(403).json({ error: 'Invite code is not correct.' });
-  }
   const ip = req.ip || 'unknown';
   if (throttled(`signup:${ip}`)) {
     return res.status(429).json({ error: 'Too many attempts. Try again in a few minutes.' });
@@ -317,27 +324,53 @@ app.get('/api/me', requireUserApi, (req, res) => {
 });
 
 // ─── State ───────────────────────────────────────────────────────────────────
+function pendingFor(number) {
+  const entry = pairing.get(String(number));
+  if (!entry) return null;
+  const age = Date.now() - entry.at;
+  if (age >= PAIR_TTL_MS) return null;
+  return {
+    phone: entry.phone,
+    code: entry.code,
+    requestedAt: entry.at,
+    expiresIn: Math.max(0, Math.round((PAIR_TTL_MS - age) / 1000)),
+  };
+}
+
 app.get('/api/state', requireUserApi, async (req, res) => {
   const owned = await users.numbersForUser(req.user.id);
   const rows = registry().filter((r) => owned.includes(String(r.number)));
-  const mine = Array.from(pairing.values()).find(
-    (p) => p.userId === req.user.id && Date.now() - p.at < PAIR_TTL_MS
-  );
+
+  // A code that was never typed leaves an ownership row behind. Without this the
+  // account would slowly lose slots to numbers that were never linked.
+  const linked = new Set(rows.map((r) => String(r.number)));
+  for (const number of owned) {
+    if (linked.has(String(number))) continue;
+    if (pendingFor(number)) continue;
+    await users.removeNumberOwner(String(number)).catch(() => {});
+  }
+
+  const devices = rows.map((r) => ({ ...r, pending: pendingFor(r.number) }));
+  // Newest first: with several attempts open, the page must show the code the
+  // user just asked for, not the oldest one still ticking.
+  const mine = Array.from(pairing.values())
+    .filter((p) => p.userId === req.user.id && Date.now() - p.at < PAIR_TTL_MS)
+    .sort((a, b) => b.at - a.at)[0];
+
   res.json({
     service: config.botName,
     user: { email: req.user.email },
     db: kv.enabled() ? (kv.initError() ? 'error' : 'postgres') : 'none',
     uptime: Math.floor((Date.now() - startedAt) / 1000),
-    limits: { numbersPerUser: NUMBERS_PER_USER, maxSessions: MAX_SESSIONS },
-    sessions: rows,
-    pairing: mine
-      ? {
-          phone: mine.phone,
-          code: mine.code,
-          requestedAt: mine.at,
-          expiresIn: Math.max(0, Math.round((PAIR_TTL_MS - (Date.now() - mine.at)) / 1000)),
-        }
-      : null,
+    limits: {
+      numbersPerUser: NUMBERS_PER_USER,
+      maxSessions: MAX_SESSIONS,
+      memoryLimitMb: MEMORY_LIMIT_MB,
+      used: devices.length,
+    },
+    devices,
+    sessions: devices,
+    pairing: mine ? pendingFor(mine.phone) : null,
   });
 });
 
@@ -353,9 +386,10 @@ app.post('/api/pair', requireUserApi, async (req, res) => {
   }
 
   const ownedByUser = await users.numbersForUser(req.user.id);
-  if (!ownedByUser.includes(phone) && ownedByUser.length >= NUMBERS_PER_USER) {
+  const linkedCount = registry().filter((r) => ownedByUser.includes(String(r.number))).length;
+  if (!ownedByUser.includes(phone) && linkedCount >= NUMBERS_PER_USER) {
     return res.status(409).json({
-      error: `This account already holds +${ownedByUser[0]}. Unlink it before pairing another number.`,
+      error: `This account already has ${NUMBERS_PER_USER} devices linked. Unlink one from My devices before pairing another.`,
     });
   }
 
@@ -369,6 +403,13 @@ app.post('/api/pair', requireUserApi, async (req, res) => {
   if (mine && mine.online) {
     await users.setNumberOwner(phone, req.user.id);
     return res.json({ already: true, phone, code: null, message: 'This number is already connected.' });
+  }
+
+  const rssMb = process.memoryUsage().rss / (1024 * 1024);
+  if (!mine && rssMb > MEMORY_LIMIT_MB) {
+    return res.status(503).json({
+      error: `The server is using ${Math.round(rssMb)} MB of its ${MEMORY_LIMIT_MB} MB budget. Unlink a device, or raise MEMORY_LIMIT_MB after moving to a larger instance.`,
+    });
   }
 
   if (rows.length >= MAX_SESSIONS && !mine) {

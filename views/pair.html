@@ -1,0 +1,162 @@
+<div class="pageHead">
+  <h1>Pair a device</h1>
+  <p>Enter the number you want to link, then type the code WhatsApp shows on that phone.</p>
+</div>
+
+<section class="card" id="pairCard">
+  <div class="label">New device</div>
+  <label class="field" style="margin-top:12px">
+    <span>WhatsApp number (country code first, digits only)</span>
+    <input id="phone" type="tel" inputmode="numeric" placeholder="254712345678" autocomplete="off" />
+  </label>
+  <button id="pairBtn">Get pairing code</button>
+  <div class="err hidden" id="pairErr"></div>
+  <p class="hint">Slots used: <b id="slots">–</b>. Codes are valid for about two minutes.</p>
+</section>
+
+<section class="card hidden" id="codeCard">
+  <div class="codeBox">
+    <div class="label">Pairing code</div>
+    <div class="code" id="code">— —</div>
+    <div class="codePhone" id="codePhone"></div>
+    <div class="codeMeta" id="codeTimer"></div>
+  </div>
+  <div class="copyRow">
+    <button class="neutral" id="copyBtn">Copy code</button>
+    <button class="neutral" id="copyNumBtn">Copy number</button>
+  </div>
+  <ol class="steps">
+    <li>Open <b>WhatsApp</b> on that phone</li>
+    <li>Tap <b>⋮ Settings → Linked devices</b></li>
+    <li>Tap <b>Link with phone number</b></li>
+    <li>Type the code above</li>
+  </ol>
+  <p class="hint">The page updates by itself the moment the phone accepts the code. Expired? Request a fresh one.</p>
+  <button class="ghost" id="newCodeBtn" style="margin-top:14px">Request a new code</button>
+</section>
+
+<section class="card hidden" id="doneCard">
+  <div class="status">
+    <span class="dot on"></span>
+    <div>
+      <div class="statusText">Device linked</div>
+      <div class="sub" id="doneSub">The bot is starting up on that number.</div>
+    </div>
+  </div>
+  <div class="ctaRow">
+    <button class="neutral" onclick="location.href='/devices'">My devices</button>
+    <button class="neutral" onclick="location.reload()">Pair another</button>
+  </div>
+</section>
+
+<script>
+(function () {
+  var pending = null;
+  var pollTimer = null;
+  function $(id) { return document.getElementById(id); }
+  function text(id, v) { var el = $(id); if (el) el.textContent = v; }
+  function show(el) { el.classList.remove('hidden'); }
+  function hide(el) { el.classList.add('hidden'); }
+  function pretty(code) {
+    var c = String(code || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    return c.length === 8 ? c.slice(0, 4) + ' - ' + c.slice(4) : c;
+  }
+
+  function remember(code, phone, expiresIn) {
+    pending = { phone: phone, code: code, expiresAt: Date.now() + Math.max(0, Number(expiresIn) || 120) * 1000 };
+    var el = $('code');
+    el.classList.remove('expired');
+    text('code', pretty(code));
+    text('codePhone', '+' + phone);
+    tick();
+  }
+
+  function tick() {
+    if (!pending) return;
+    var left = Math.round((pending.expiresAt - Date.now()) / 1000);
+    var el = $('code');
+    if (left > 0) {
+      var m = Math.floor(left / 60), s = left % 60;
+      el.classList.remove('expired');
+      text('codeTimer', 'Valid for ' + m + ':' + (s < 10 ? '0' + s : s));
+      text('newCodeBtn', 'Request a new code');
+    } else {
+      el.classList.add('expired');
+      text('codeTimer', 'Expired — request a new code');
+      text('newCodeBtn', 'Get a fresh code');
+    }
+  }
+  setInterval(tick, 1000);
+
+  function load() {
+    fetch('/api/state').then(function (r) {
+      if (r.status === 401) { location.replace('/login'); throw new Error('auth'); }
+      return r.json();
+    }).then(function (s) {
+      var limit = (s.limits && s.limits.numbersPerUser) || 10;
+      var devices = s.devices || [];
+      text('slots', devices.length + ' / ' + limit);
+      if (s.pairing && !pending) {
+        remember(s.pairing.code, s.pairing.phone, s.pairing.expiresIn);
+        show($('codeCard'));
+        hide($('pairCard'));
+      }
+      var linked = devices.filter(function (d) { return d.online; });
+      if (linked.length && !pending) {
+        text('doneSub', '+' + linked[linked.length - 1].number + ' is connected.');
+        show($('doneCard'));
+      }
+    }).catch(function () {});
+  }
+
+  function request() {
+    var phone = ($('phone').value || '').replace(/[^0-9]/g, '');
+    hide($('pairErr'));
+    if (phone.length < 10) {
+      show($('pairErr'));
+      text('pairErr', 'Enter the full number with country code — digits only.');
+      return;
+    }
+    var btn = $('pairBtn');
+    btn.disabled = true; btn.textContent = 'Requesting…';
+    fetch('/api/pair', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: phone })
+    }).then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j }; }); })
+      .then(function (res) {
+        btn.disabled = false; btn.textContent = 'Get pairing code';
+        if (res.j.error) { show($('pairErr')); text('pairErr', res.j.error); return; }
+        if (res.j.already) { hide($('pairCard')); show($('doneCard')); return; }
+        hide($('pairCard'));
+        hide($('doneCard'));
+        show($('codeCard'));
+        remember(res.j.code, res.j.phone, res.j.expiresIn);
+        $('codeCard').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      })
+      .catch(function () {
+        btn.disabled = false; btn.textContent = 'Get pairing code';
+        show($('pairErr')); text('pairErr', 'Network error — try again.');
+      });
+  }
+
+  $('pairBtn').onclick = request;
+  $('newCodeBtn').onclick = function () {
+    pending = null;
+    hide($('codeCard'));
+    show($('pairCard'));
+    request();
+  };
+  $('copyBtn').onclick = function () {
+    if (!pending) return;
+    window.xmdCopy(String(pending.code).replace(/[^A-Za-z0-9]/g, ''), 'Code copied');
+  };
+  $('copyNumBtn').onclick = function () {
+    if (!pending) return;
+    window.xmdCopy('+' + pending.phone, 'Number copied');
+  };
+
+  load();
+  pollTimer = setInterval(load, 5000);
+})();
+</script>

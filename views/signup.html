@@ -1,0 +1,55 @@
+<div class="pageHead">
+  <h1>Create account</h1>
+  <p>One account, up to 10 WhatsApp devices. No invite code needed.</p>
+</div>
+
+<section class="card">
+  <form id="form" novalidate>
+    <label class="field">
+      <span>Email</span>
+      <input id="email" type="email" autocomplete="email" placeholder="you@example.com" required />
+    </label>
+    <label class="field">
+      <span>Password</span>
+      <input id="password" type="password" autocomplete="new-password" placeholder="At least 8 characters" required />
+    </label>
+    <label class="field">
+      <span>Confirm password</span>
+      <input id="password2" type="password" autocomplete="new-password" placeholder="Repeat the password" required />
+    </label>
+    <button type="submit" id="btn">Create account</button>
+  </form>
+  <div class="err hidden" id="err"></div>
+  <p class="foot">Already have an account? <a href="/login">Sign in</a></p>
+</section>
+
+<script>
+(function () {
+  var form = document.getElementById('form');
+  var btn = document.getElementById('btn');
+  var err = document.getElementById('err');
+  function fail(m) { err.textContent = m; err.classList.remove('hidden'); }
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    err.classList.add('hidden');
+    var email = document.getElementById('email').value.trim();
+    var password = document.getElementById('password').value;
+    var password2 = document.getElementById('password2').value;
+    if (!email) return fail('Enter your email address.');
+    if (password.length < 8) return fail('Password must be at least 8 characters.');
+    if (password !== password2) return fail('The two passwords do not match.');
+
+    btn.disabled = true; btn.textContent = 'Creating…';
+    fetch('/api/auth/signup', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email, password: password })
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (res) {
+        if (!res.ok) { btn.disabled = false; btn.textContent = 'Create account'; return fail(res.j.error || 'Could not create the account.'); }
+        location.replace('/');
+      })
+      .catch(function () { btn.disabled = false; btn.textContent = 'Create account'; fail('Network error — try again.'); });
+  });
+})();
+</script>

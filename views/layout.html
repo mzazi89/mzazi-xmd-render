@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#050f24" />
+<title>{{title}}</title>
+<link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/">
+    <span class="logo">XMD</span>
+    <span class="brandText">
+      <strong>MZAZI XMD</strong>
+      <small>WhatsApp automation bot</small>
+    </span>
+  </a>
+  <button class="burger" id="burger" aria-label="Open menu" aria-expanded="false" aria-controls="drawer">
+    <span></span><span></span><span></span>
+  </button>
+</header>
+
+<nav class="drawer" id="drawer" aria-hidden="true">
+  <div class="drawerHead">
+    <span class="logo small">XMD</span>
+    <div>
+      <strong>Menu</strong>
+      <small>{{drawerSub}}</small>
+    </div>
+  </div>
+  <a class="navLink" href="/">Home</a>
+  <a class="navLink" href="/pair">Pair a device</a>
+  <a class="navLink" href="/devices">My devices</a>
+  <a class="navLink" href="/how-to-link">How to link</a>
+  <a class="navLink" href="/about">About us</a>
+  <a class="navLink" href="/contact">Contact us</a>
+  <div class="drawerFoot">{{authBlock}}</div>
+</nav>
+<div class="scrim" id="scrim" hidden></div>
+
+<main class="wrap">
+{{body}}
+</main>
+
+<footer class="siteFooter">
+  <div class="footBrand">
+    <span class="logo small">XMD</span>
+    <div>
+      <strong>MZAZI XMD</strong>
+      <p>WhatsApp automation, hosted on Render. Devices and sessions are kept in Postgres.</p>
+    </div>
+  </div>
+  <div class="footLinks">
+    <a href="/how-to-link">How to link</a>
+    <a href="/about">About us</a>
+    <a href="/contact">Contact us</a>
+  </div>
+  <div class="footBase">
+    <span>© {{year}} MZAZI XMD</span>
+    <span>Built by MZAZI TECH</span>
+  </div>
+</footer>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="/app.js"></script>
+</body>
+</html>

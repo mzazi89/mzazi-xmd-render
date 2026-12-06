@@ -18,7 +18,11 @@ how the bot is started, how people get in, and how a number is linked.
 |---|---|
 | `/signup` | create an account (email, password ≥ 8 chars, optional invite code) |
 | `/login` | sign in |
-| `/` | dashboard: pair your number, watch it connect, unlink it |
+| `/` | home: device counts and quick actions |
+| `/pair` | pair a device, copy the code, countdown and expiry |
+| `/devices` | every linked number: copy it, or unlink it |
+| `/how-to-link` | step-by-step linking and the common failures (public) |
+| `/about` · `/contact` | what the bot is, how to reach support (public) |
 
 Passwords are hashed with scrypt (`node:crypto`, no native build step). Sessions are
 30-day random tokens stored **hashed** in `app_sessions`, sent as an `HttpOnly`,
@@ -32,10 +36,9 @@ throttled to 8 attempts per 10 minutes per IP/email.
 | `DATABASE_URL` | yes | Neon **pooler** URL. Holds auth credentials, the paired-number registry and the accounts. |
 | `DIRECT_URL` | yes | Neon **direct** (non-pooler) URL — Prisma needs it even though this entry point never migrates. |
 | `NODE_VERSION` | yes | `22.12.0`. `mzazibaileys` is ESM-only and `case.js` loads it with `require()`, which Node 20 refuses — on Node 20 every command throws "require() of ES Module not supported". |
-| `SIGNUP_CODE` | recommended | Shared invite code required to create an account. Without it, anyone who finds the URL can sign up and pair a number onto your instance. |
-| `ALLOW_SIGNUP` | no | `1` (default) or `0` to close signups once your account exists. |
-| `MAX_SESSIONS` | no | Default `3`. Total WhatsApp sockets this instance will hold — the free plan has 512 MB of RAM. |
-| `NUMBERS_PER_USER` | no | Default `1`. Numbers one account may pair at a time. |
+| `ALLOW_SIGNUP` | no | `1` (default, open signup — no invite code) or `0` to close registrations. |
+| `MAX_SESSIONS` | no | Total WhatsApp sockets this instance will hold. The free plan has 512 MB of RAM, so keep it low (2–3) until you move to a larger instance. |
+| `NUMBERS_PER_USER` | no | Default `10`. Devices one account may link. |
 | `MZAZI_PAIRING_CODE` | no | Default `MZAZIBOT` (the fork's branded code). |
 | `XMD_BOT_API_KEY`, `TELEGRAM_BOT_TOKEN`, `PAYSTACK_*`, `MZAZI_API_KEY` | no | Only used by features inherited from the original bot (website-hosted commands, payments, Telegram). The bot runs without them. |
 

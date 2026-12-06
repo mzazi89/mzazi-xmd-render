@@ -1,0 +1,104 @@
+<div class="pageHead">
+  <h1>My devices</h1>
+  <p>Every WhatsApp number linked to this account. Copy a number, or unlink a device you no longer use.</p>
+</div>
+
+<section class="card tight">
+  <div class="row">
+    <div class="label">Devices</div>
+    <span class="pill" id="slotsPill">–</span>
+  </div>
+  <div class="devices" id="list" style="margin-top:12px"></div>
+  <p class="hint hidden" id="emptyHint">No devices yet. <a href="/pair">Pair your first one</a>.</p>
+</section>
+
+<button class="neutral" onclick="location.href='/pair'" id="addBtn">+ Pair another device</button>
+
+<script>
+(function () {
+  function $(id) { return document.getElementById(id); }
+  function text(id, v) { var el = $(id); if (el) el.textContent = v; }
+  var iconCopy = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+  var iconTrash = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>';
+
+  function render(state) {
+    var limit = (state.limits && state.limits.numbersPerUser) || 10;
+    var devices = state.devices || [];
+    text('slotsPill', devices.length + ' / ' + limit + ' devices');
+    var list = $('list');
+    list.innerHTML = '';
+    $('emptyHint').classList.toggle('hidden', devices.length > 0);
+    $('addBtn').classList.toggle('hidden', devices.length >= limit);
+
+    devices.forEach(function (d) {
+      var row = document.createElement('div');
+      row.className = 'device';
+
+      var dot = document.createElement('span');
+      dot.className = 'dot' + (d.online ? ' on' : (d.active === false ? '' : ' wait'));
+
+      var info = document.createElement('div');
+      info.className = 'deviceInfo';
+      var num = document.createElement('div');
+      num.className = 'deviceNum';
+      num.textContent = '+' + d.number;
+      var meta = document.createElement('div');
+      meta.className = 'deviceMeta';
+      meta.textContent = d.online ? 'Connected' : (d.active === false ? 'Not linked yet' : 'Reconnecting…');
+      if (d.online && typeof d.battery === 'number') meta.textContent += ' · battery ' + d.battery + '%';
+      info.appendChild(num);
+      info.appendChild(meta);
+
+      var actions = document.createElement('div');
+      actions.className = 'deviceActions';
+
+      var copy = document.createElement('button');
+      copy.className = 'iconBtn';
+      copy.title = 'Copy number';
+      copy.setAttribute('aria-label', 'Copy ' + d.number);
+      copy.innerHTML = iconCopy;
+      copy.onclick = function () { window.xmdCopy('+' + d.number, 'Number copied'); };
+
+      var del = document.createElement('button');
+      del.className = 'iconBtn danger';
+      del.title = 'Unlink device';
+      del.setAttribute('aria-label', 'Unlink ' + d.number);
+      del.innerHTML = iconTrash;
+      del.onclick = function () { unlink(d.number); };
+
+      actions.appendChild(copy);
+      actions.appendChild(del);
+
+      row.appendChild(dot);
+      row.appendChild(info);
+      row.appendChild(actions);
+      list.appendChild(row);
+    });
+  }
+
+  function unlink(number) {
+    if (!confirm('Unlink +' + number + '? The bot will stop working on that number until you pair it again.')) return;
+    fetch('/api/unpair', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: number })
+    }).then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (j.error) { window.xmdToast(j.error); return; }
+        window.xmdToast('Unlinked +' + number);
+        load();
+      })
+      .catch(function () { window.xmdToast('Network error — try again'); });
+  }
+
+  function load() {
+    fetch('/api/state').then(function (r) {
+      if (r.status === 401) { location.replace('/login'); throw new Error('auth'); }
+      return r.json();
+    }).then(render).catch(function () {});
+  }
+
+  load();
+  setInterval(load, 7000);
+})();
+</script>
