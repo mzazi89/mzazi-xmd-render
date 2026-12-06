@@ -50,11 +50,18 @@ const ALLOW_SIGNUP = String(process.env.ALLOW_SIGNUP || '1') !== '0';
 const SIGNUP_CODE = (process.env.SIGNUP_CODE || '').trim();
 const COOKIE = 'xmd_session';
 
+// A WhatsApp pairing code is good for a couple of minutes. Anything older is
+// dead on arrival at the phone, so it is never shown again after this.
+const PAIR_TTL_MS = 120 * 1000;
+const PAIR_REUSE_MS = 60 * 1000;
+
 const startedAt = Date.now();
 
 // One pairing attempt per number at a time, with the code kept so a page reload
 // shows the same code instead of an empty form.
 const pairing = new Map(); // number -> { phone, code, at, userId }
+// The socket that asked for the code, so a superseded attempt can be closed.
+const pairingSockets = new Map(); // number -> conn
 
 // Sockets being (re)opened by this layer, so the watchdog cannot double up.
 const connecting = new Set();
@@ -148,12 +155,13 @@ async function hasCreds(number) {
 
 /** Remove every trace of a session that never finished pairing. */
 async function wipeSession(number) {
-  const conn = activeSessions.get(number);
-  if (conn) {
+  for (const conn of [activeSessions.get(number), pairingSockets.get(number)]) {
+    if (!conn) continue;
     try {
       conn.end(undefined);
     } catch {}
   }
+  pairingSockets.delete(number);
   activeSessions.delete(number);
   sessionTelemetry.delete(number);
   if (kv.enabled()) {
@@ -313,7 +321,7 @@ app.get('/api/state', requireUserApi, async (req, res) => {
   const owned = await users.numbersForUser(req.user.id);
   const rows = registry().filter((r) => owned.includes(String(r.number)));
   const mine = Array.from(pairing.values()).find(
-    (p) => p.userId === req.user.id && Date.now() - p.at < 15 * 60 * 1000
+    (p) => p.userId === req.user.id && Date.now() - p.at < PAIR_TTL_MS
   );
   res.json({
     service: config.botName,
@@ -322,7 +330,14 @@ app.get('/api/state', requireUserApi, async (req, res) => {
     uptime: Math.floor((Date.now() - startedAt) / 1000),
     limits: { numbersPerUser: NUMBERS_PER_USER, maxSessions: MAX_SESSIONS },
     sessions: rows,
-    pairing: mine ? { phone: mine.phone, code: mine.code, requestedAt: mine.at } : null,
+    pairing: mine
+      ? {
+          phone: mine.phone,
+          code: mine.code,
+          requestedAt: mine.at,
+          expiresIn: Math.max(0, Math.round((PAIR_TTL_MS - (Date.now() - mine.at)) / 1000)),
+        }
+      : null,
   });
 });
 
@@ -365,8 +380,15 @@ app.post('/api/pair', requireUserApi, async (req, res) => {
   // Same number asked again while a code is still live: hand back the code
   // instead of refusing. Reloading the page should never feel like an error.
   const pending = pairing.get(phone);
-  if (pending && Date.now() - pending.at < 3 * 60 * 1000) {
-    return res.json({ ok: true, phone, code: pending.code, formatted: asDisplayCode(pending.code), reused: true });
+  if (pending && Date.now() - pending.at < PAIR_REUSE_MS) {
+    return res.json({
+      ok: true,
+      phone,
+      code: pending.code,
+      formatted: asDisplayCode(pending.code),
+      expiresIn: Math.max(0, Math.round((PAIR_TTL_MS - (Date.now() - pending.at)) / 1000)),
+      reused: true,
+    });
   }
 
   try {
@@ -379,6 +401,13 @@ app.post('/api/pair', requireUserApi, async (req, res) => {
         log(`clearing unfinished pairing state for ${phone}`);
         await wipeSession(phone);
       }
+    } else if (pairingSockets.has(phone)) {
+      // A live socket with no stored credentials: it belongs to an attempt whose
+      // code has expired. Close it, otherwise two companions race for the number.
+      try {
+        pairingSockets.get(phone).end(undefined);
+      } catch {}
+      pairingSockets.delete(phone);
     }
 
     let code = null;
@@ -387,12 +416,14 @@ app.post('/api/pair', requireUserApi, async (req, res) => {
       try {
         code = await requestPairingCode(phone, null, {
           notifyTelegram: false,
+          onSocket: (conn) => pairingSockets.set(phone, conn),
           onPaired: async (conn, number) => {
             log(`number ${number} accepted the code — starting full session`);
             await sessionStore.add(number);
             await sessionStore.setActive(number, true);
             await users.setNumberOwner(number, req.user.id).catch(() => {});
             pairing.delete(number);
+            pairingSockets.delete(number);
             // This socket only carried the pairing handshake; close it and let
             // the close handler bring up the real session with all handlers.
             setTimeout(() => {
@@ -419,7 +450,13 @@ app.post('/api/pair', requireUserApi, async (req, res) => {
     pairing.set(phone, { phone, code: display, at: Date.now(), userId: req.user.id });
     await users.setNumberOwner(phone, req.user.id);
     log(`pairing code issued for ${phone}`);
-    res.json({ ok: true, phone, code: display, formatted: display });
+    res.json({
+      ok: true,
+      phone,
+      code: display,
+      formatted: display,
+      expiresIn: Math.round(PAIR_TTL_MS / 1000),
+    });
   } catch (e) {
     log(`pair failed for ${phone}: ${e.message}`);
     pairing.delete(phone);
@@ -453,6 +490,7 @@ app.post('/api/unpair', requireUserApi, async (req, res) => {
   }
   await wipeSession(target);
   pairing.delete(String(target));
+  pairingSockets.delete(String(target));
   await sessionStore.remove(String(target));
   await users.removeNumberOwner(String(target)).catch(() => {});
   log(`unlinked ${target} for ${req.user.email}`);

@@ -744,6 +744,7 @@ async function requestPairingCode(phoneNumber, telegramUserId, options = {}) {
   const {
     notifyTelegram = Boolean(telegramUserId),
     onPaired = null,
+    onSocket = null,
   } = options;
   const baileysApi = await getBaileysApi();
   const {
@@ -777,6 +778,14 @@ async function requestPairingCode(phoneNumber, telegramUserId, options = {}) {
 
   conn.ev.on("creds.update", saveCreds);
 
+  // Hand the socket to the caller immediately: when an attempt is superseded
+  // (a new code requested), the old socket must be closed or two companions
+  // race for the same number.
+  if (typeof onSocket === "function") {
+    try {
+      onSocket(conn);
+    } catch {}
+  }
   conn.ev.on("connection.update", async (update) => {
     const { connection, lastDisconnect } = update;
     updateSessionTelemetry(phoneNumber, update);

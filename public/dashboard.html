@@ -48,6 +48,7 @@
       <div class="label">Pairing code</div>
       <div class="code" id="code">— —</div>
       <div class="codePhone" id="codePhone"></div>
+      <div class="codePhone" id="codeTimer" style="margin-top:6px"></div>
     </div>
     <ol class="steps">
       <li>Open <b>WhatsApp</b> on that phone</li>
@@ -74,12 +75,41 @@
     return c.length === 8 ? c.slice(0, 4) + ' - ' + c.slice(4) : c;
   }
 
+  function remember(code, phone, expiresIn) {
+    pending = {
+      phone: phone,
+      code: code,
+      expiresAt: Date.now() + Math.max(0, Number(expiresIn) || 120) * 1000
+    };
+    var el = $('code');
+    el.classList.remove('expired');
+    text($('code'), pretty(code));
+    text($('codePhone'), '+' + phone);
+  }
+
+  function tick() {
+    if (!pending) { text($('codeTimer'), ''); return; }
+    var left = Math.round((pending.expiresAt - Date.now()) / 1000);
+    var el = $('code');
+    if (left > 0) {
+      var m = Math.floor(left / 60), sec = left % 60;
+      el.classList.remove('expired');
+      text($('codeTimer'), 'Code valid for ' + m + ':' + (sec < 10 ? '0' + sec : sec));
+      text($('newCodeBtn'), 'Request a new code');
+    } else {
+      el.classList.add('expired');
+      text($('codeTimer'), 'This code has expired — request a new one');
+      text($('newCodeBtn'), 'Get a fresh code');
+    }
+  }
+  setInterval(tick, 1000);
+
   function render(state) {
     var session = (state.sessions || [])[0];
     var connected = session && session.online;
     text($('dbPill'), 'db: ' + state.db);
 
-    if (state.pairing) pending = state.pairing;
+    if (state.pairing && !pending) remember(state.pairing.code, state.pairing.phone, state.pairing.expiresIn);
 
     if (connected) {
       $('dot').className = 'dot on';
@@ -154,9 +184,8 @@
           return;
         }
         if (res.j.already) return poll();
-        pending = { phone: res.j.phone, code: res.j.code, requestedAt: Date.now() };
-        text($('code'), pretty(res.j.code));
-        text($('codePhone'), '+' + res.j.phone);
+        remember(res.j.code, res.j.phone, res.j.expiresIn);
+        tick();
         show($('codeCard')); hide($('pairCard'));
         $('codeCard').scrollIntoView({ behavior: 'smooth', block: 'center' });
         poll();

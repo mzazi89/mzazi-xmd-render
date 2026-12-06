@@ -11,7 +11,7 @@
     "db:push": "npx prisma db push",
     "db:migrate": "npx prisma migrate deploy",
     "db:studio": "npx prisma studio",
-    "postinstall": "npx prisma generate",
+    "postinstall": "npx prisma generate && node scripts/patch-pairing.js",
     "seed:commands": "node scripts/seed-commands.js",
     "seed:commands:apply": "node scripts/seed-commands.js --apply",
     "test:commands": "node scripts/test-commands.js",
