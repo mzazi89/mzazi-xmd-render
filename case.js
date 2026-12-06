@@ -30719,8 +30719,10 @@ return;
             }
             break;
             case 'play': {
-    // ─────────── resolve AIRich ───────────
-    const _AIRich = require('./MessageBuilderNew.js')
+    // The AIRich HTML card is gone: Baileys cannot encode its `view_model`
+    // primitive, so the message arrived empty (and before that, `new` on the
+    // module instead of the class threw "AIRich is not a constructor").
+    // See the deliver step below — audio plus a text card, no unsupported proto.
 
     const axios = require('axios')
     const yt = require('./lib/connection/youtube')
@@ -31101,65 +31103,61 @@ setTimeout(function(){center(Math.max(0,act))},300);paint();
         const cover = coverResult.status === 'fulfilled' ? coverResult.value : ''
         const lyrics = lyricsResult.status === 'fulfilled' ? lyricsResult.value : { mode: 'none', lines: [] }
 
+        // Delivery encode, not the old 640 KB inline budget. That budget existed
+        // only so the file could be embedded in the HTML card; squeezed into a
+        // real audio message it worked out to roughly 22 kbps for a 4-minute
+        // song. 64 kbps full length is ~2 MB and sounds like a song.
         const clip = await makeClip(
             audioBuf,
             Number(c.clipSec) > 0 ? Math.max(20, Number(c.clipSec)) : 0,
-            Number(c.kbps) > 0 ? Math.max(12, Number(c.kbps)) : 0,
-            Number(c.maxKB) > 0 ? Number(c.maxKB) : 640
+            Number(c.kbps) > 0 ? Math.max(12, Number(c.kbps)) : 64,
+            Number(c.maxKB) > 0 ? Math.max(640, Number(c.maxKB)) : 16000
         )
 
-        if (!clip?.data?.length) throw new Error('Failed to build the audio player.')
+        if (!clip?.data?.length) throw new Error('Failed to prepare the audio file.')
 
-        const audioUri = `data:${clip.mime};base64,${clip.data.toString('base64')}`
+        // ─────────── deliver ───────────
+        // This used to send an HTML "player" card through a GenAI HTML primitive
+        // (`view_model` + `GenAIaeacdsnwHtmlPrimitive`). Baileys has no such
+        // proto field — AIRichResponseSubMessage defines text, image, code,
+        // table, map, latex and content-items only — so the section was dropped
+        // at encode time and the chat would have received an empty message.
+        // The audio is the point of .play, so send it with the cover as the
+        // thumbnail and keep the branded summary underneath.
+        const songTitle = String(lyrics.title || track || video.title || 'YouTube Audio').slice(0, 90)
+        const songArtist = String(lyrics.artist || artist || video.channel || 'Unknown').slice(0, 60)
+        const coverB64 = cover ? String(cover).split(',')[1] : ''
+        const thumbnail = coverB64 ? Buffer.from(coverB64, 'base64') : undefined
+        // makeClip may have trimmed the file to fit the size budget; send that.
+        const outgoing = clip?.data?.length ? clip.data : audioBuf
 
-        const htmlPayload = buildHtml({
-            title: lyrics.title || track || video.title,
-            artist: lyrics.artist || artist || video.channel || 'YouTube',
-            cover,
-            audio: audioUri,
-            lyrics,
-            fullSec,
-            clipSec: clip.sec || fullSec,
-            fullAudioSent: c.fallbackAudio === true
-        })
-
-        const rich = new _AIRich(mzazi, { dynamic: true, unsupportedTypeAlert: false })
-        rich.addSection({
-            view_model: {
-                primitive: {
-                    __typename: 'GenAIaeacdsnwHtmlPrimitive',
-                    payload: htmlPayload,
-                    trusted_sources: []
-                },
-                __typename: 'GenAISingleLayoutViewModel'
-            }
-        })
-
-        await rich.send(m.chat, {
-            quoted: m,
-            includesUnifiedResponse: true,
-            includesSubmessages: false,
-            forwarded: true,
-            notification: false
-        })
-
-        if (c.fallbackAudio === true) {
-            await mzazi.sendMessage(m.chat, {
-                audio: audioBuf,
-                mimetype: 'audio/mpeg',
-                ptt: false,
-                fileName: `${(track || video.title || 'audio').slice(0, 80)}.mp3`,
-                contextInfo: {
-                    externalAdReply: {
-                        title: video.title || track || 'YouTube Audio',
-                        body: `${artist || video.channel || 'YouTube'}${video.duration ? ` • ${video.duration}` : ''}`,
-                        thumbnail: cover ? Buffer.from(cover.split(',')[1], 'base64') : undefined,
-                        sourceUrl: video.url,
-                        mediaType: 2,
-                        renderLargerThumbnail: true
-                    }
+        await mzazi.sendMessage(m.chat, {
+            audio: outgoing,
+            mimetype: clip?.mime || 'audio/mpeg',
+            ptt: false,
+            fileName: `${songTitle.replace(/[\\/:*?"<>|]/g, ' ').trim()}.${/ogg|opus/i.test(clip?.mime || '') ? 'ogg' : 'mp3'}`,
+            contextInfo: {
+                externalAdReply: {
+                    title: `🎵 ${songTitle}`,
+                    body: `🎤 ${songArtist}${video.duration ? ` • ${video.duration}` : ''}`,
+                    thumbnail,
+                    sourceUrl: video.url,
+                    mediaType: 2,
+                    renderLargerThumbnail: true
                 }
-            }, { quoted: m })
+            }
+        }, { quoted: m })
+
+        // Lyrics are the other half of what the old card showed. Send them as
+        // plain text when we have them, so nothing the player offered is lost.
+        const lyricLines = (Array.isArray(lyrics.lines) ? lyrics.lines : [])
+            .map((line) => (typeof line === 'string' ? line : line && (line.text || line.line || '')))
+            .filter((line) => line && String(line).trim())
+            .slice(0, 40)
+        if (lyricLines.length) {
+            await mzazireply(
+                `📝 *LYRICS — ${songTitle}*\n\n${lyricLines.join('\n')}`.slice(0, 3500)
+            )
         }
 
         await mzazireply(
