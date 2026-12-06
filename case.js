@@ -4824,7 +4824,14 @@ mzazireply.plain = (teks, opts = {}) => mzazireply(teks, { ...opts, plain: true 
     if (command === "remote") {
       const status = getRemoteStatus();
       if (!status.keyConfigured) {
-        return mzazireply('❌ DATABASE_URL is not set — the bot cannot import commands from the shared Neon database.');
+        // The registry is fetched over HTTP from the website with a bearer key,
+        // so a missing key is the actual cause — the old wording blamed
+        // DATABASE_URL, which this bot does not use to read commands at all.
+        return mzazireply(
+          '❌ No bot API key configured — the website serves command metadata only without it.\n\n' +
+          'Set XMD_BOT_API_KEY on this bot to the key stored at settings.xmd_bot_api_key ' +
+          'in the shared database, then run .synccmd.'
+        );
       }
       const list = listRemoteCommands(profileId);
       if (list.length === 0) return mzazireply(`📭 No commands for this bot yet.\n\nSync with: ${prefix}synccmd`);
@@ -6088,7 +6095,7 @@ mzazireply.plain = (teks, opts = {}) => mzazireply(teks, { ...opts, plain: true 
       }
       if (regStatus.count === 0) {
         const why = !regStatus.keyConfigured
-          ? "DATABASE_URL is not set — the bot cannot import commands from the shared Neon database"
+          ? "no bot API key is set (XMD_BOT_API_KEY) — the website returns command metadata only without it"
           : regStatus.lastError
             ? `import failed: ${regStatus.lastError}`
             : "registry is empty";
