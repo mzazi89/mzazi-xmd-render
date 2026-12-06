@@ -30718,401 +30718,487 @@ mzazireply(`💎 *BOT PLANS*\n\n🆓 FREE\n• Basic commands\n• Group tools\n
 return;
             }
             break;
-            case "play": {
-// ── .play — YouTube audio downloader ──────────────────────────────────────
-// Sends TWO messages: MP3 document first, then playable audio.
-// Both carry MZAZI XMD newsletter forwarding context.
- {
-  if (!text) return mzazireply(`Usage: ${prefix}play <song name or YouTube URL>`);
-
-  const _https = require("https");
-  const _qs = require("querystring");
-  const _crypto = require("crypto");
-  const _agent = new _https.Agent({ rejectUnauthorized: false });
-
-  // ── InnerTube search ──────────────────────────────────────────────────
-  const _innertubeKey = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
-  const _innertubeUa =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
-
-  const _findVideoRenderer = (node, out) => {
-    if (!node || typeof node !== "object") return;
-    if (node.videoRenderer?.videoId) { out.push(node.videoRenderer); return; }
-    for (const k in node) _findVideoRenderer(node[k], out);
-  };
-
-  const _searchYoutube = async (q) => {
-    if (/^((?:https?:)?\/\/)?((?:www|m|music)\.)?(?:youtube\.com|youtu\.be)\//.test(q)) return q;
-    const res = await fetch(
-      `https://www.youtube.com/youtubei/v1/search?key=${_innertubeKey}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "User-Agent": _innertubeUa,
-          "X-Youtube-Client-Name": "1",
-          "X-Youtube-Client-Version": "2.20240101.00.00",
-        },
-        body: JSON.stringify({
-          context: { client: { clientName: "WEB", clientVersion: "2.20240101.00.00", hl: "en", gl: "US" } },
-          query: q,
-        }),
-        signal: AbortSignal.timeout(15000),
-      }
-    );
-    if (!res.ok) throw new Error(`Search failed HTTP ${res.status}`);
-    const json = await res.json();
-    const found = [];
-    _findVideoRenderer(json.contents, found);
-    if (!found.length) throw new Error("video not found");
-    return `https://www.youtube.com/watch?v=${found[0].videoId}`;
-  };
-
-  // ── buffer fetch with retries ─────────────────────────────────────────
-  const _toBuffer = async (url, retries = 3) => {
-    let lastErr = null;
-    for (let i = 0; i < retries; i++) {
-      try {
-        const res = await axios.get(url, { responseType: "arraybuffer", timeout: 60000 });
-        return Buffer.from(res.data);
-      } catch (e) {
-        lastErr = e;
-        if (i < retries - 1) await new Promise(r => setTimeout(r, 800 * (i + 1)));
-      }
-    }
-    throw lastErr;
-  };
-
-  // ── SaveTube ──────────────────────────────────────────────────────────
-  const _st = new (class SaveTube {
-    constructor() {
-      this.ky = "C5D58EF67A7584E4A29F6C35BBC4EB12";
-      this.fmt = ["144", "240", "360", "480", "720", "1080", "mp3"];
-      this.re = /^((?:https?:)?\/\/)?((?:www|m|music)\.)?(?:youtube\.com|youtu\.be)\/(?:watch\?v=)?(?:embed\/)?(?:v\/)?(?:shorts\/)?([a-zA-Z0-9_-]{11})/;
-      this.ua = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36";
-      this.maxTry = 4;
-    }
-    decode(enc) {
-      const data = Buffer.from(enc, "base64");
-      const iv = data.slice(0, 16);
-      const ct = data.slice(16);
-      const dc = _crypto.createDecipheriv("aes-128-cbc", Buffer.from(this.ky, "hex"), iv);
-      return JSON.parse(Buffer.concat([dc.update(ct), dc.final()]).toString());
-    }
-    async getCdn() {
-      const res = await axios.get("https://media.savetube.vip/api/random-cdn", { timeout: 10000 });
-      return res.data.cdn;
-    }
-    async sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
-    cleanTitle(raw = "") {
-      let t = String(raw);
-      const lp = /lyrics?|official\s*(music\s*)?video|audio|visualizer|mv|m\/v|hd|4k|8k|full\s*song|original\s*mix|remaster(ed)?|live|cover|clean|explicit|extended|radio\s*edit|slowed|reverb|sped\s*up|color\s*coded|sub\s*indo|terjemahan|lyric\s*video/i;
-      t = t.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2190}-\u{21FF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200D}]/gu, "");
-      t = t.replace(/[\(\[\{][^\)\]\}]*[\)\]\}]/g, m => (lp.test(m) ? "" : m));
-      t = t.replace(/\/\/+/g, " - ").replace(/[|:]{1,2}/g, " ").replace(/[#@]\S+/g, "");
-      t = t.replace(new RegExp(`\\b(${lp.source})\\b`, "gi"), "");
-      t = t.replace(/\s{2,}/g, " ").replace(/\s+-\s*$/g, "").replace(/^\s*-\s+/g, "").trim();
-      return t || String(raw).trim();
-    }
-    async download(url, format = "mp3") {
-      const id = url.match(this.re)?.[3];
-      if (!id) throw new Error("Cannot extract the ID from the URL");
-      if (!this.fmt.includes(format)) throw new Error(`Invalid format. Options: ${this.fmt.join(", ")}`);
-      let lastErr = null;
-      for (let attempt = 1; attempt <= this.maxTry; attempt++) {
-        try {
-          const cdn = await this.getCdn();
-          const infoRes = await axios.post(`https://${cdn}/v2/info`, { url: `https://www.youtube.com/watch?v=${id}` }, { timeout: 15000, headers: { "User-Agent": this.ua, Referer: "https://save-tube.com/" } });
-          const info = this.decode(infoRes.data.data);
-          const dlRes = await axios.post(`https://${cdn}/download`, {
-            downloadType: format === "mp3" ? "audio" : "video",
-            quality: format === "mp3" ? "128" : format,
-            key: info.key,
-          }, { timeout: 30000, headers: { "Content-Type": "application/json", "User-Agent": this.ua, Referer: "https://save-tube.com/" } });
-          const dlUrl = dlRes.data?.data?.downloadUrl;
-          if (!dlUrl) throw new Error("downloadUrl not found");
-          return { title: this.cleanTitle(info.title), rawTitle: info.title, thumb: info.thumbnail || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`, duration: info.duration, format, url: dlUrl };
-        } catch (e) {
-          lastErr = e;
-          if (attempt < this.maxTry) await this.sleep(800 * attempt);
+            case 'play': {
+    // ─────────── resolve AIRich ───────────
+    const _AIRich = (() => {
+        for (const p of ['./settings/MessageBuilderNew.js', '../../settings/MessageBuilderNew.js', '../settings/MessageBuilderNew.js']) {
+            try {
+                const mod = require(p)
+                if (mod?.AIRich) return mod.AIRich
+            } catch {}
         }
-      }
-      throw new Error(`SaveTube failed: ${lastErr?.message}`);
-    }
-  })();
+        throw new Error('AIRich not found. Check settings/MessageBuilderNew.js')
+    })()
 
-  // ── SaveNow ───────────────────────────────────────────────────────────
-  const _SaveNow = {
-    _api: "https://p.savenow.to",
-    _key: "dfcb6d76f2f6a9894gjkege8a4ab232222",
-    _agent,
-    poll: async (url, limit = 40) => {
-      for (let i = 0; i < limit; i++) {
+    const axios = require('axios')
+    const yt = require('./lib/connection/youtube')
+    const ffm = (() => { try { return require('./lib/connection/ffm') } catch { return null } })()
+    const scriptmind = (() => { try { return require('./lib/connection/scriptmind') } catch { return null } })()
+    const ytultra = (() => { try { return require('./lib/connection/ytultra') } catch { return null } })()
+
+    const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36'
+    const cfg = () => Object.assign({ clipSec: 0, kbps: 0, maxKB: 640, fallbackAudio: false }, global.play2 || {})
+
+    // ─────────── util ───────────
+    const esc = (s = '') => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+    const toSec = (d) => String(d || '').split(':').reverse().reduce((a, v, i) => a + (parseInt(v, 10) || 0) * 60 ** i, 0)
+    const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
+    const jsonForScript = (o) => JSON.stringify(o).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
+
+    function splitTitle(title, channel) {
+        let t = String(title || '')
+            .replace(/[\[(【][^\])】]*(official|video|lyrics?|lirik|audio|mv|clip|visualizer|hd|4k|remaster|live|sound|fyp|tiktok|viral)[^\])】]*[\])】]/gi, ' ')
+            .replace(/\b(official\s*(music\s*)?(video|audio)|lyric\s*video|video\s*clip|lirik|lyrics?)\b/gi, ' ')
+            .replace(/\s*[|｜•]\s*.*$/, '')
+            .replace(/\s{2,}/g, ' ')
+            .trim()
+        let artist = String(channel || '').replace(/\s*-\s*Topic$/i, '').replace(/VEVO$/i, '').replace(/\s*official\s*$/i, '').trim()
+        const m = t.match(/^(.{2,60}?)\s+[-–—]\s+(.{2,100})$/)
+        if (m) { artist = m[1].trim(); t = m[2].trim() }
+        return { artist, track: t.replace(/\s+(ft|feat)\.?\s.*$/i, '').trim() }
+    }
+
+    // ─────────── search ───────────
+    async function findVideo(query) {
+        if (/^https?:\/\//i.test(query)) {
+            const id = yt.videoIdFrom(query)
+            if (!id) throw new Error('Invalid YouTube link.')
+            let info = null
+            try { info = await yt.infoFromUrl(query) } catch {}
+            return { id, url: yt.watchUrl(id), title: info?.title || query, channel: info?.channel || info?.author || '', duration: info?.duration || '' }
+        }
         try {
-          const { data } = await axios.get(url, { httpsAgent: _SaveNow._agent, timeout: 60000 });
-          if (data.success === 1 && data.download_url) return data;
-          if (data.success === -1) break;
+            const yts = require('yt-search')
+            const r = await yts(query)
+            const v = r.videos && r.videos[0]
+            if (v) return { id: v.videoId, url: v.url, title: v.title, channel: v.author?.name || '', duration: v.timestamp || '' }
         } catch {}
-        await new Promise(r => setTimeout(r, 2500));
-      }
-      return null;
-    },
-  };
+        const [it] = await yt.search(query, 1)
+        return { id: it.id, url: it.url || yt.watchUrl(it.id), title: it.title, channel: it.channel, duration: it.duration }
+    }
 
-  // ── savetube object ───────────────────────────────────────────────────
-  const _savetube = {
-    api: { base: "https://media.savetube.me/api", cdn: "/random-cdn", info: "/v2/info", download: "/download" },
-    headers: {
-      accept: "*/*",
-      "content-type": "application/json",
-      origin: "https://yt.savetube.me",
-      referer: "https://yt.savetube.me/",
-      "user-agent": "Postify/1.0.0",
-    },
-    formatVideo: ["144", "240", "360", "480", "720", "1080", "1440", "2k", "3k", "4k", "5k", "8k"],
-    formatAudio: ["mp3", "m4a", "webm", "aac", "flac", "opus", "ogg", "wav"],
-    crypto: {
-      hexToBuffer: (hex) => Buffer.from(hex.match(/.{1,2}/g).join(""), "hex"),
-      decrypt: async (enc) => {
-        const data = Buffer.from(enc, "base64");
-        const iv = data.slice(0, 16);
-        const content = data.slice(16);
-        const decipher = _crypto.createDecipheriv("aes-128-cbc", _savetube.crypto.hexToBuffer("C5D58EF67A7584E4A29F6C35BBC4EB12"), iv);
-        let dec = decipher.update(content);
-        dec = Buffer.concat([dec, decipher.final()]);
-        return JSON.parse(dec.toString());
-      },
-    },
-    isUrl: (s) => { try { new URL(s); return true; } catch { return false; } },
-    youtube: (url) => {
-      if (!url) return null;
-      const pats = [
-        /youtube\.com\/watch\?v=([a-zA-Z0-9_-]{11})/,
-        /youtube\.com\/embed\/([a-zA-Z0-9_-]{11})/,
-        /youtube\.com\/v\/([a-zA-Z0-9_-]{11})/,
-        /youtube\.com\/shorts\/([a-zA-Z0-9_-]{11})/,
-        /youtu\.be\/([a-zA-Z0-9_-]{11})/,
-      ];
-      for (const p of pats) if (p.test(url)) return url.match(p)[1];
-      return null;
-    },
-    request: async (endpoint, data = {}, method = "post") => {
-      try {
-        const { data: response } = await axios({
-          method,
-          url: `${endpoint.startsWith("http") ? "" : _savetube.api.base}${endpoint}`,
-          data: method === "post" ? data : undefined,
-          params: method === "get" ? data : undefined,
-          headers: _savetube.headers,
-        });
-        return { status: true, code: 200, data: response };
-      } catch (error) {
-        return { status: false, code: error.response?.status || 500, error: error.message };
-      }
-    },
-    getCDN: async () => {
-      const r = await _savetube.request(_savetube.api.cdn, {}, "get");
-      if (!r.status) return r;
-      return { status: true, code: 200, data: r.data.cdn };
-    },
-    download: async (link, format) => {
-      if (!link || !_savetube.isUrl(link)) return { status: false };
-      const all = [..._savetube.formatVideo, ..._savetube.formatAudio];
-      if (!format || !all.includes(format)) return { status: false };
-      const id = _savetube.youtube(link);
-      if (!id) return { status: false };
-      try {
-        const cdnx = await _savetube.getCDN();
-        if (!cdnx.status) return cdnx;
-        const cdn = cdnx.data;
-        const result = await _savetube.request(`https://${cdn}${_savetube.api.info}`, { url: `https://www.youtube.com/watch?v=${id}` });
-        if (!result.status) return result;
-        const decrypted = await _savetube.crypto.decrypt(result.data.data);
-        const dl = await _savetube.request(`https://${cdn}${_savetube.api.download}`, {
-          id,
-          downloadType: _savetube.formatAudio.includes(format) ? "audio" : "video",
-          quality: _savetube.formatAudio.includes(format) ? "128" : format,
-          key: decrypted.key,
-        });
-        return { status: true, title: decrypted.title || "YouTube Media", download_url: dl.data.data.downloadUrl };
-      } catch {
-        return { status: false };
-      }
-    },
-  };
+    // ─────────── audio fetch ───────────
+    async function getAudio(video) {
+        const tries = []
+        const grab = async (url) => {
+            const r = await axios.get(url, {
+                responseType: 'arraybuffer',
+                timeout: 120000,
+                maxRedirects: 5,
+                maxContentLength: 100 * 1024 * 1024,
+                headers: { 'User-Agent': UA }
+            })
+            const buffer = Buffer.from(r.data)
+            if (buffer.length < 20000) throw new Error('Audio file too small')
+            return buffer
+        }
+        tries.push(['izuka', async () => {
+            const { data } = await axios.get('https://my.izuka-api.xyz/api/downloader/ytmp3', {
+                params: { url: video.url }, timeout: 60000
+            })
+            const download = data?.result?.download_url
+            if (!download) throw new Error(data?.message || 'Izuka returned no audio URL')
+            return grab(download)
+        }])
+        if (scriptmind) tries.push(['scriptmind', async () => grab((await scriptmind.resolve(video.url)).audio)])
+        if (ytultra) tries.push(['ytultra', async () => {
+            const { medias } = await ytultra.fetchMedias(video.url)
+            const media = ytultra.pick(medias, { audio: true })
+            if (!media) throw new Error('Audio not found')
+            return grab(media.url)
+        }])
+        const fails = []
+        for (const [name, fn] of tries) {
+            try { return await fn() } catch (e) { fails.push(`${name}: ${e.message}`) }
+        }
+        throw new Error('All audio sources failed (' + fails.join('; ') + ')')
+    }
 
-  // ── Providers ─────────────────────────────────────────────────────────
-  const _ytdlv1 = async (url, type) => {
-    try {
-      const endpoint = type === "audio"
-        ? `https://ytdlpyton.nvlgroup.my.id/download/audio?url=${encodeURIComponent(url)}&mode=url`
-        : `https://ytdlpyton.nvlgroup.my.id/download/?url=${encodeURIComponent(url)}&resolution=${type}&mode=url`;
-      const { data } = await axios.get(endpoint, { timeout: 60000 });
-      if (!data || !data.download_url) return { status: false };
-      return { title: data.title || "YouTube Media", download_url: data.download_url, status: true };
-    } catch { return { status: false }; }
-  };
+    // ─────────── clip / compress ───────────
+    function sniffMime(b) {
+        const h = b.slice(0, 12)
+        if (h.slice(4, 8).toString('latin1') === 'ftyp') return 'audio/mp4'
+        if (h.slice(0, 4).toString('latin1') === 'OggS') return 'audio/ogg'
+        if (h[0] === 0x1a && h[1] === 0x45 && h[2] === 0xdf && h[3] === 0xa3) return 'audio/webm'
+        if (h.slice(0, 4).toString('latin1') === 'RIFF') return 'audio/wav'
+        return 'audio/mpeg'
+    }
+    async function makeClip(buf, sec, kbps, maxKB = 640) {
+        let total = 0
+        if (ffm) { try { total = (await ffm.duration(buf)) || 0 } catch {} }
+        const len = sec > 0 ? Math.min(sec, total || sec) : total
+        const fits = buf.length <= maxKB * 1024
+        if (!(kbps > 0) && !(sec > 0) && fits) return { data: buf, sec: len, mime: sniffMime(buf) }
+        if (ffm) {
+            let k = kbps > 0 ? kbps : Math.floor((maxKB * 1024 * 8) / 1000 / Math.max(10, len || 240) * 0.94)
+            k = Math.max(12, Math.min(k, 160))
+            const trims = sec > 0 ? ['-t', String(sec)] : []
+            try {
+                const out = await ffm.run(buf, 'ogg', (i, o) => ['-i', i, ...trims, '-vn', '-map_metadata', '-1', '-ac', k >= 96 ? '2' : '1', '-c:a', 'libopus', '-b:a', `${k}k`, '-vbr', 'constrained', '-application', 'audio', o], 300000)
+                return { data: out, sec: len, mime: 'audio/ogg', kbps: k }
+            } catch (e) { console.log('[PLAY] opus failed, trying mp3:', e.message) }
+            try {
+                const out = await ffm.run(buf, 'mp3', (i, o) => ['-i', i, ...trims, '-vn', '-map_metadata', '-1', '-ac', '1', '-ar', k <= 32 ? '22050' : '44100', '-c:a', 'libmp3lame', '-b:a', `${k}k`, o], 300000)
+                return { data: out, sec: len, mime: 'audio/mpeg', kbps: k }
+            } catch (e) { console.log('[PLAY] ffmpeg failed:', e.message) }
+        }
+        return { data: buf, sec: len, mime: sniffMime(buf) }
+    }
 
-  const _ytdlv2 = async (url, res) => {
-    try {
-      const { data } = await axios.post("https://app.ytdown.to/proxy.php", _qs.stringify({ url }), {
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-          Accept: "*/*",
-          "X-Requested-With": "XMLHttpRequest",
-          "User-Agent": "Mozilla/5.0",
-          Referer: "https://app.ytdown.to/id12/",
-        },
-      });
-      const api = data.api;
-      if (!api || !api.mediaItems) return { status: false };
-      let target = null;
-      if (res === "audio" || res === "mp3") {
-        target = api.mediaItems.find(v => v.type === "Audio" && v.mediaQuality === "128K") || api.mediaItems.find(v => v.type === "Audio");
-      } else {
-        target = api.mediaItems.find(v => v.type === "Video" && v.mediaQuality === "HD") || api.mediaItems.find(v => v.type === "Video");
-      }
-      if (!target) return { status: false };
-      let download_url = null;
-      for (let i = 0; i < 20; i++) {
+    // ─────────── cover ───────────
+    async function getCover(id) {
+        let buf = null
+        try { buf = await yt.thumbBuffer(id, 640, 640) } catch {}
+        if (!buf) {
+            try { buf = Buffer.from((await axios.get(yt.thumbOf(id), { responseType: 'arraybuffer', timeout: 15000 })).data) } catch {}
+        }
+        if (!buf) return ''
         try {
-          const { data: check } = await axios.get(target.mediaUrl, { headers: { "User-Agent": "Mozilla/5.0" } });
-          if (check.status === "completed") { download_url = check.fileUrl; break; }
-        } catch {}
-        await new Promise(r => setTimeout(r, 3000));
-      }
-      if (!download_url) return { status: false };
-      return { status: true, title: api.title, download_url };
-    } catch { return { status: false }; }
-  };
-
-  const _ytdlv3 = async (url, res) => {
-    try {
-      const format = res === "audio" ? "mp3" : res;
-      const { data: init } = await axios.get(`${_SaveNow._api}/ajax/download.php`, {
-        params: { copyright: 0, format, url, api: _SaveNow._key },
-        httpsAgent: _SaveNow._agent,
-        timeout: 60000,
-      });
-      if (!init || !init.success || !init.progress_url) return { status: false };
-      const result = await _SaveNow.poll(init.progress_url);
-      if (result && result.download_url) {
-        return { status: true, title: init.info?.title || "YouTube Media", download_url: result.download_url };
-      }
-      return { status: false };
-    } catch { return { status: false }; }
-  };
-
-  const _ytdlv4 = async (url, res) => {
-    try {
-      const format = (res === "audio" || res === "mp3") ? "mp3" : res;
-      const data = await _savetube.download(url, format);
-      if (data && data.status && data.download_url) {
-        return { status: true, title: data.title || "YouTube Media", download_url: data.download_url };
-      }
-      return { status: false };
-    } catch { return { status: false }; }
-  };
-
-  const _ytdlAuto = async (url, res) => {
-    let d = await _ytdlv1(url, res);
-    if (!d?.status || !d.download_url) d = await _ytdlv3(url, res);
-    if (!d?.status || !d.download_url) d = await _ytdlv4(url, res);
-    if (!d?.status || !d.download_url) d = await _ytdlv2(url, res);
-    return d;
-  };
-
-  // ═══════════════════════════════════════════════════════════════════════
-  // MAIN FLOW
-  // ═══════════════════════════════════════════════════════════════════════
-  try {
-    // 1. Resolve input → YouTube URL
-    let videoUrl = "";
-    const isUrl = /^(https?:\/\/)?(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//i.test(text.trim());
-
-    if (isUrl) {
-      videoUrl = text.trim();
-    } else {
-      videoUrl = await _searchYoutube(text.trim());
-      if (!videoUrl) return mzazireply(`❌ No results for: *${text}*`);
+            const out = await require('sharp')(buf).resize(360, 360, { fit: 'cover' }).jpeg({ quality: 62 }).toBuffer()
+            return `data:image/jpeg;base64,${out.toString('base64')}`
+        } catch {
+            return buf.length < 60000 ? `data:image/jpeg;base64,${buf.toString('base64')}` : ''
+        }
     }
 
-    // 2. Multi-provider → direct audio link → buffer
-    let audioBuffer = null;
-    let title = "audio";
-
-    const providerRes = await _ytdlAuto(videoUrl, "audio").catch(() => null);
-    if (providerRes?.status && providerRes.download_url) {
-      title = providerRes.title || title;
-      audioBuffer = await _toBuffer(providerRes.download_url).catch(() => null);
-    }
-
-    // 3. Fallback: SaveTube direct
-    if (!audioBuffer) {
-      const fb = await _st.download(videoUrl, "mp3").catch(() => null);
-      if (fb?.url) {
-        title = fb.title || title;
-        audioBuffer = await _toBuffer(fb.url).catch(() => null);
-      }
-    }
-
-    if (!audioBuffer || !audioBuffer.length) {
-      return mzazireply("❌ Failed to download the audio. Try again or send the URL directly.");
-    }
-
-    // 4. Prepare filename + caption + newsletter context
-    const safeTitle = String(title).replace(/[\\/:*?"<>|]/g, "").slice(0, 60).trim() || "audio";
-    const fileName = `${safeTitle}.mp3`;
-    const caption =
-      `🎵 *${safeTitle}*\n` +
-      `━━━━━━━━━━━━━━━━━━━━\n` +
-      `📦 *Format:* MP3 Audio\n` +
-      `⚡ *Powered by:* MZAZI TECH INC\n` +
-      `━━━━━━━━━━━━━━━━━━━━`;
-
-    const _newsletterContext = {
-      forwardingScore: 999,
-      isForwarded: true,
-      forwardedNewsletterMessageInfo: {
-        newsletterJid: "120363430368431358@newsletter",
-        newsletterName: "MZAZI XMD",
-        serverMessageId: 143,
-      },
-    };
-
-    // 5. MESSAGE 1 — MP3 as document (sent first)
-    await mzazi.sendMessage(
-      sender,
-      {
-        document: audioBuffer,
-        mimetype: "audio/mpeg",
-        fileName: fileName,
-        caption: caption,
-        contextInfo: { ..._newsletterContext },
-      },
-      { quoted: m }
-    );
-
-    // 6. MESSAGE 2 — playable audio (music player, not voice note)
-    await mzazi.sendMessage(
-      sender,
-      {
-        audio: audioBuffer,
-        mimetype: "audio/mpeg",
-        ptt: false,
-        fileName: fileName,
-        contextInfo: { ..._newsletterContext },
-      },
-      { quoted: m }
-    );
-  } catch (e) {
-    logSystem(`.play error: ${e.message}`, "error");
-    await mzazireply(`❌ Play failed: ${e.message}`);
-  }
-  return;
-}
+    // ─────────── lyrics ───────────
+    function parseLrc(lrc) {
+        const out = []
+        for (const raw of String(lrc || '').split(/\r?\n/)) {
+            const stamps = [...raw.matchAll(/\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g)]
+            if (!stamps.length) continue
+            const text = raw.replace(/\[[^\]]*\]/g, '').trim()
+            for (const s of stamps) {
+                const frac = s[3] ? Number('0.' + s[3]) : 0
+                out.push({ t: Number(s[1]) * 60 + Number(s[2]) + frac, s: text })
             }
-            break;
+        }
+        out.sort((a, b) => a.t - b.t)
+        return out
+    }
+    async function getLyrics(video) {
+        const { artist, track } = splitTitle(video.title, video.channel)
+        const dur = toSec(video.duration)
+        const H = { headers: { 'User-Agent': 'MZAZI-play/1.0' }, timeout: 15000 }
+        const pick = (list) => {
+            if (!Array.isArray(list) || !list.length) return null
+            const withSync = list.filter((x) => x.syncedLyrics)
+            const pool = withSync.length ? withSync : list.filter((x) => x.plainLyrics)
+            if (!pool.length) return null
+            if (dur) pool.sort((a, b) => Math.abs((a.duration || 0) - dur) - Math.abs((b.duration || 0) - dur))
+            const best = pool[0]
+            if (dur && best.duration && Math.abs(best.duration - dur) > 25) return null
+            return best
+        }
+        const attempts = [
+            () => axios.get('https://lrclib.net/api/get', { ...H, params: { track_name: track, artist_name: artist, duration: dur || undefined } }).then((r) => [r.data]),
+            () => axios.get('https://lrclib.net/api/search', { ...H, params: { track_name: track, artist_name: artist } }).then((r) => r.data),
+            () => axios.get('https://lrclib.net/api/search', { ...H, params: { q: `${artist} ${track}`.trim() } }).then((r) => r.data),
+            () => axios.get('https://lrclib.net/api/search', { ...H, params: { q: String(video.title).slice(0, 80) } }).then((r) => r.data)
+        ]
+        for (const a of attempts) {
+            try {
+                const hit = pick(await a())
+                if (hit) {
+                    const synced = hit.syncedLyrics ? parseLrc(hit.syncedLyrics) : []
+                    if (synced.length >= 3) return { mode: 'sync', lines: synced, title: hit.trackName, artist: hit.artistName }
+                    if (hit.plainLyrics) return { mode: 'plain', lines: String(hit.plainLyrics).split(/\r?\n/).map((s) => ({ s: s.trim() })), title: hit.trackName, artist: hit.artistName }
+                }
+            } catch {}
+        }
+        try {
+            const r = await axios.get('https://api-faa.my.id/faa/lyrics', { params: { q: `${artist} ${track}`.trim() }, timeout: 15000 })
+            const txt = r.data?.result?.lyrics
+            if (r.data?.status && txt) return { mode: 'plain', lines: String(txt).split(/\r?\n/).map((s) => ({ s: s.trim() })) }
+        } catch {}
+        return { mode: 'none', lines: [] }
+    }
+
+    // ─────────── HTML card builder ───────────
+    function buildHtml(o) {
+        const lyr = { mode: o.lyrics.mode, lines: o.lyrics.lines.slice(0, 400) }
+        const state = jsonForScript({ lyr, full: o.fullSec || 0, clip: o.clipSec || 0, hasAudio: !!o.audio })
+        const modeBadge = { sync: 'SYNC', plain: 'TEXT', none: 'EMPTY' }[lyr.mode]
+        const note = o.clipSec && o.fullSec && o.clipSec < o.fullSec - 3 ? `Clip ${mmss(o.clipSec)} of ${mmss(o.fullSec)}${o.fullAudioSent ? ' • full song sent below' : ''}` : ''
+        return `<style>
+:root{--a:#8b5cf6;--b:#22d3ee;--ink:#fff;--mut:#b4b0c4;--sys:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{background:transparent;color:var(--ink);font-family:var(--sys)}
+.wrap{padding:10px;display:flex;justify-content:center}
+.pl{position:relative;width:100%;max-width:346px;border-radius:28px;overflow:hidden;background:#0b0912;box-shadow:0 24px 54px rgba(0,0,0,.65),0 0 0 1px rgba(255,255,255,.1)}
+.bg{position:absolute;top:-25%;left:-25%;width:150%;height:150%;object-fit:cover;filter:blur(34px) saturate(1.7);opacity:.62}
+.veil{position:absolute;top:0;left:0;right:0;bottom:0;background:linear-gradient(180deg,rgba(8,6,14,.42),rgba(8,6,14,.78) 42%,rgba(6,4,10,.96))}
+.glow{position:absolute;width:260px;height:260px;border-radius:50%;left:50%;top:40px;margin-left:-130px;background:var(--a);filter:blur(60px);opacity:.34}
+.in{position:relative;padding:18px 18px 16px}
+.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.np{display:flex;align-items:center;font-size:10px;font-weight:800;letter-spacing:.2em;color:#e9e4ff}
+.eq{display:flex;align-items:flex-end;height:14px;margin-right:9px}
+.eq i{display:block;width:3px;margin-right:2px;border-radius:2px;background:var(--b);height:4px}
+.pl.on .eq i{animation:eq .9s ease-in-out infinite alternate}
+.eq i:nth-child(2){animation-delay:-.3s}.eq i:nth-child(3){animation-delay:-.6s}.eq i:nth-child(4){animation-delay:-.15s}
+@keyframes eq{from{height:3px}to{height:14px}}
+.brand{font-size:10px;font-weight:700;color:var(--mut);letter-spacing:.06em;padding:4px 10px;border-radius:99px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.14)}
+.deck{position:relative;height:216px;display:flex;align-items:center;justify-content:center;margin-bottom:12px}
+.disc{position:relative;width:204px;height:204px;border-radius:50%;background:repeating-radial-gradient(circle at 50% 50%,#17141f 0,#17141f 2px,#0c0a12 3px,#0c0a12 5px);box-shadow:0 14px 34px rgba(0,0,0,.65),0 0 0 3px rgba(255,255,255,.06),0 0 36px rgba(139,92,246,.28);animation:spin 7s linear infinite;animation-play-state:paused}
+.pl.on .disc{animation-play-state:running}
+.disc::before{content:'';position:absolute;top:0;left:0;right:0;bottom:0;border-radius:50%;background:conic-gradient(from 30deg,rgba(255,255,255,0),rgba(255,255,255,.13) 12%,rgba(255,255,255,0) 26%,rgba(255,255,255,0) 50%,rgba(255,255,255,.11) 62%,rgba(255,255,255,0) 76%)}
+.lab{position:absolute;top:50%;left:50%;width:92px;height:92px;margin:-46px 0 0 -46px;border-radius:50%;overflow:hidden;border:3px solid #0c0a12;box-shadow:0 0 0 2px rgba(255,255,255,.12)}
+.lab img{width:100%;height:100%;object-fit:cover;display:block}
+.hole{position:absolute;top:50%;left:50%;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:#0b0912;box-shadow:inset 0 0 0 2px rgba(255,255,255,.25)}
+@keyframes spin{to{transform:rotate(360deg)}}
+.arm{position:absolute;right:14px;top:-4px;width:6px;height:112px;border-radius:4px;background:linear-gradient(90deg,#9a96aa,#e6e3f0 50%,#8a869a);transform-origin:50% 8px;transform:rotate(-34deg);transition:transform .7s cubic-bezier(.3,.9,.3,1);box-shadow:0 4px 10px rgba(0,0,0,.5)}
+.arm::before{content:'';position:absolute;top:-6px;left:-7px;width:20px;height:20px;border-radius:50%;background:#2a2636;border:2px solid #8a869a}
+.arm::after{content:'';position:absolute;bottom:-9px;left:-4px;width:14px;height:16px;border-radius:3px;background:#d8d4e6;transform:rotate(8deg)}
+.pl.on .arm{transform:rotate(-8deg)}
+.meta{text-align:center;margin:2px 4px 12px}
+.ti{font-size:19px;font-weight:800;line-height:1.25;max-height:49px;overflow:hidden;word-break:break-word;text-shadow:0 2px 12px rgba(0,0,0,.6)}
+.ar{margin-top:3px;font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar{position:relative;height:26px;display:flex;align-items:center;cursor:pointer;touch-action:none}
+.trk{position:relative;width:100%;height:5px;border-radius:5px;background:rgba(255,255,255,.18)}
+.fil{position:absolute;left:0;top:0;height:100%;width:0;border-radius:5px;background:linear-gradient(90deg,var(--a),var(--b))}
+.kn{position:absolute;top:50%;left:0;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:#fff;box-shadow:0 0 0 4px rgba(255,255,255,.18),0 2px 8px rgba(0,0,0,.5)}
+.tm{display:flex;justify-content:space-between;font-size:10.5px;color:var(--mut);font-variant-numeric:tabular-nums;margin-top:1px}
+.ct{display:flex;align-items:center;justify-content:center;margin:8px 0 14px}
+.bt{width:42px;height:42px;border:0;border-radius:50%;background:rgba(255,255,255,.1);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;margin:0 6px;padding:0}
+.bt svg{width:22px;height:22px;fill:currentColor}
+.bt:active{transform:scale(.92)}
+.bt.sm{width:36px;height:36px;background:transparent;color:var(--mut)}
+.bt.sm svg{width:19px;height:19px}
+.bt.act{color:var(--b)}
+.pp{width:62px;height:62px;margin:0 8px;background:linear-gradient(135deg,var(--a),var(--b));box-shadow:0 10px 26px rgba(0,0,0,.5),0 0 22px var(--a)}
+.pp svg{width:28px;height:28px}
+.pp .i2{display:none}.pl.on .pp .i1{display:none}.pl.on .pp .i2{display:block}
+.tap{position:absolute;left:50%;top:-30px;margin-left:-70px;width:140px;text-align:center;font-size:10.5px;font-weight:700;padding:5px 0;border-radius:99px;background:rgba(0,0,0,.65);border:1px solid rgba(255,255,255,.2);display:none}
+.pp-w{position:relative}
+.need .tap{display:block}.need .pp{animation:pls 1.4s ease-in-out infinite}
+@keyframes pls{50%{transform:scale(1.09)}}
+.ly{border-radius:20px;background:rgba(0,0,0,.38);border:1px solid rgba(255,255,255,.1);padding:12px 12px 6px}
+.lh{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+.lh b{font-size:10px;letter-spacing:.2em}
+.lh span{font-size:9px;font-weight:800;letter-spacing:.1em;padding:3px 9px;border-radius:99px;background:rgba(255,255,255,.12);color:var(--b)}
+.lw{position:relative;height:178px;overflow:hidden}
+.lw::before,.lw::after{content:'';position:absolute;left:0;right:0;height:46px;z-index:2;pointer-events:none}
+.lw::before{top:0;background:linear-gradient(180deg,#0a0810,rgba(10,8,16,0))}
+.lw::after{bottom:0;background:linear-gradient(0deg,#0a0810,rgba(10,8,16,0))}
+.lt{position:absolute;left:0;right:0;top:0;transition:transform .45s cubic-bezier(.3,.8,.3,1)}
+.ln{padding:6px 4px;font-size:15px;font-weight:700;line-height:1.35;text-align:center;color:rgba(255,255,255,.34);transition:color .3s,transform .3s,text-shadow .3s;transform:scale(.94);cursor:pointer;word-break:break-word}
+.ln.pst{color:rgba(255,255,255,.5)}
+.ln.on{color:#fff;transform:scale(1.04);text-shadow:0 0 16px var(--a),0 0 3px rgba(255,255,255,.5)}
+.ln.gap{color:var(--b)}
+.empty{height:178px;display:flex;align-items:center;justify-content:center;text-align:center;font-size:12px;color:var(--mut);line-height:1.6;padding:0 14px}
+.nt{margin-top:8px;text-align:center;font-size:10px;color:var(--mut);letter-spacing:.04em}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<div class="wrap"><div class="pl" id="pl">
+${o.cover ? `<img class="bg" src="${o.cover}" alt="">` : ''}<div class="veil"></div><div class="glow"></div>
+<div class="in">
+ <div class="top"><div class="np"><span class="eq"><i></i><i></i><i></i><i></i></span>MZAZI TECH</div><div class="brand">${esc(global.botname || 'MZAZI')} Play</div></div>
+ <div class="deck"><div class="disc"><div class="lab">${o.cover ? `<img src="${o.cover}" alt="">` : ''}</div><div class="hole"></div></div><div class="arm"></div></div>
+ <div class="meta"><div class="ti">${esc(o.title)}</div><div class="ar">${esc(o.artist)}</div></div>
+ <div class="bar" id="bar"><div class="trk"><div class="fil" id="fil"></div><div class="kn" id="kn"></div></div></div>
+ <div class="tm"><span id="cur">0:00</span><span id="dur">${mmss(o.clipSec || o.fullSec || 0)}</span></div>
+ <div class="ct" id="ct">
+  <button class="bt sm" id="lp" aria-label="Loop"><svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z"/></svg></button>
+  <button class="bt" id="bk" aria-label="Back 10s"><svg viewBox="0 0 24 24"><path d="M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/></svg></button>
+  <div class="pp-w"><div class="tap">Tap to play</div><button class="bt pp" id="pp" aria-label="Play / pause"><svg class="i1" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg><svg class="i2" viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg></button></div>
+  <button class="bt" id="fw" aria-label="Forward 10s"><svg viewBox="0 0 24 24"><path d="M12 5V1l5 5-5 5V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z"/></svg></button>
+  <button class="bt sm" id="mt" aria-label="Mute"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg></button>
+ </div>
+ <div class="ly"><div class="lh"><b>LYRICS</b><span>${modeBadge}</span></div>
+  <div id="lbox">${lyr.mode === 'none' ? '<div class="empty">No lyrics found for this song.<br>Just enjoy the music.</div>' : '<div class="lw" id="lw"><div class="lt" id="lt"></div></div>'}</div>
+ </div>
+ <div class="nt" id="st"></div>${note ? `<div class="nt">${esc(note)}</div>` : ''}
+</div>
+${o.audio ? `<audio id="au" preload="auto" src="${o.audio}"></audio>` : ''}
+</div></div>
+<script>(function(){
+var D=${state};
+var $=function(i){return document.getElementById(i)};
+var pl=$('pl'),au=$('au'),fil=$('fil'),kn=$('kn'),cur0=$('cur'),dur0=$('dur'),bar=$('bar');
+function f(s){s=Math.max(0,Math.floor(s||0));return Math.floor(s/60)+':'+('0'+(s%60)).slice(-2)}
+try{var im=document.querySelector('.lab img');if(im){var go=function(){try{var c=document.createElement('canvas');c.width=c.height=24;var x=c.getContext('2d');x.drawImage(im,0,0,24,24);var d=x.getImageData(0,0,24,24).data,best=null,bs=-1;
+for(var i=0;i<d.length;i+=4){var r=d[i],g=d[i+1],b=d[i+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b),sat=(mx-mn)/(mx||1),sc=sat*(mx/255)*(mx>60?1:0);if(sc>bs){bs=sc;best=[r,g,b]}}
+if(best&&bs>.12){var m=Math.max.apply(null,best),k=m<170?170/m:1,a=best.map(function(v){return Math.min(255,Math.round(v*k))});
+var s=document.documentElement.style;pl.style.setProperty('--a','rgb('+a.join(',')+')');pl.style.setProperty('--b','rgb('+[a[1],a[2],a[0]].map(function(v){return Math.min(255,v+60)}).join(',')+')')}}catch(e){}};
+if(im.complete)go();else im.onload=go}}catch(e){}
+var L=D.lyr.lines||[],lt=$('lt'),lw=$('lw'),els=[],act=-1;
+if(lt){L.forEach(function(l,i){var e=document.createElement('div');e.className='ln';e.textContent=l.s||'\\u266a';if(D.lyr.mode==='sync')e.onclick=function(){seek(l.t)};lt.appendChild(e);els.push(e)})}
+function center(i){if(!els[i]||!lw)return;var e=els[i];var y=e.offsetTop+e.offsetHeight/2-lw.clientHeight/2;lt.style.transform='translateY('+(-Math.max(0,y))+'px)'}
+function setAct(i){if(i===act)return;act=i;els.forEach(function(e,k){e.className='ln'+(k===i?' on':k<i?' pst':'')+(k===i&&!L[k].s?' gap':'')});if(i>=0)center(i)}
+function idxAt(t){var lo=0,hi=L.length-1,r=-1;while(lo<=hi){var m=(lo+hi)>>1;if(L[m].t<=t+.2){r=m;lo=m+1}else hi=m-1}return r}
+function syncLy(t){if(!lt)return;if(D.lyr.mode==='sync')setAct(idxAt(t));else if(D.lyr.mode==='plain'){var tot=D.full||D.clip||1,p=Math.min(1,t/tot),i=Math.min(L.length-1,Math.floor(p*L.length));setAct(i)}}
+var ct=$('ct'),st=$('st'),mode='el',actx=null,abuf=null,asrc=null,aGain=null,aOff=0,aStart=0,aPlaying=false,aLoop=false,aMuted=false,decoding=null,tick=null;
+function say(m){if(st)st.textContent=m||''}
+function b2ab(uri){var b=atob(uri.slice(uri.indexOf(',')+1)),n=b.length,u=new Uint8Array(n);for(var i=0;i<n;i++)u[i]=b.charCodeAt(i);return u.buffer}
+function wa(){if(decoding)return decoding;decoding=new Promise(function(ok,no){try{var AC=window.AudioContext||window.webkitAudioContext;if(!AC)return no(new Error('no WebAudio'));actx=actx||new AC();aGain=actx.createGain();aGain.connect(actx.destination);var data=b2ab(au.getAttribute('src')),r=actx.decodeAudioData(data,function(b){abuf=b;ok(b)},no);if(r&&r.then)r.then(function(b){abuf=b;ok(b)},no)}catch(e){no(e)}});return decoding}
+function dur(){if(mode==='wa')return abuf?abuf.duration:(D.clip||0);var d=au.duration;return isFinite(d)&&d>0?d:(D.clip||D.full||0)}
+function cur(){if(mode==='wa')return aPlaying?Math.min(dur(),aOff+(actx.currentTime-aStart)):aOff;return au.currentTime||0}
+function isPlaying(){return mode==='wa'?aPlaying:!au.paused}
+function waStart(){if(aSrcStop)aSrcStop();asrc=actx.createBufferSource();asrc.buffer=abuf;asrc.connect(aGain);aGain.gain.value=aMuted?0:1;var me=asrc;asrc.onended=function(){if(me!==asrc||!aPlaying)return;if(cur()>=dur()-.3){if(aLoop){aOff=0;waStart()}else{aPlaying=false;aOff=0;onEnd()}}};asrc.start(0,aOff);aStart=actx.currentTime;aPlaying=true}
+function aSrcStop(){try{if(asrc){var s=asrc;asrc=null;s.onended=null;s.stop(0)}}catch(e){}}
+function startWA(){mode='wa';say('Loading audio...');return wa().then(function(){return actx.resume()}).then(function(){waStart();say('');onPlay()})}
+function onPlay(){pl.className='pl on';ct.className='ct';if(!tick)tick=setInterval(paint,120)}
+function onPause(){pl.className='pl'}
+function onEnd(){pl.className='pl';aOff=0;if(mode==='el')au.currentTime=0;paint();setAct(-1);if(lt)lt.style.transform='translateY(0)'}
+function paint(){var d=dur(),t=cur(),p=d?Math.min(100,t/d*100):0;fil.style.width=p+'%';kn.style.left=p+'%';cur_.textContent=f(t);if(d)dur_.textContent=f(d);syncLy(t)}
+var cur_=cur0,dur_=dur0;
+function play(){if(!au)return;if(mode==='wa'){startWA().catch(function(e){ct.className='ct need';say('Audio failed: '+(e&&e.name||e))});return}var p;try{p=au.play()}catch(e){p=Promise.reject(e)}var t0=au.currentTime,chk=function(){setTimeout(function(){if(mode==='el'&&!au.paused&&au.currentTime-t0<.15){au.pause();startWA().catch(function(e){ct.className='ct need';say('Audio failed: '+(e&&e.name||e))})}},1400)};if(p&&p.then)p.then(function(){onPlay();chk()}).catch(function(e){if(e&&e.name==='NotAllowedError'&&!userTap){ct.className='ct need';return}startWA().catch(function(e2){ct.className='ct need';say('Audio failed: '+(e2&&e2.name||e2)+' / '+(e&&e.name||e))})});else{onPlay();chk()}}
+function pause(){if(mode==='wa'){if(aPlaying){aOff=cur();aPlaying=false;aSrcStop()}onPause()}else{au.pause();onPause()}}
+function seek(t){if(!au)return;var d=dur();t=Math.max(0,Math.min((d||t)-.05,t));if(mode==='wa'){aOff=t;if(aPlaying)waStart();else if(abuf){}}else au.currentTime=t;paint();if(!isPlaying())play()}
+var userTap=false;
+function tap(el,fn){var last=0;var h=function(e){var n=Date.now();if(n-last<350)return;last=n;userTap=true;try{fn(e)}catch(x){say('Error: '+x.message)}};el.addEventListener('click',h);el.addEventListener('touchend',function(e){h(e);if(e.cancelable)e.preventDefault()},{passive:false})}
+if(au){
+ au.addEventListener('play',function(){if(mode==='el')onPlay()});
+ au.addEventListener('pause',function(){if(mode==='el')onPause()});
+ au.addEventListener('ended',function(){if(mode==='el')onEnd()});
+ au.addEventListener('timeupdate',paint);au.addEventListener('loadedmetadata',paint);au.addEventListener('seeked',paint);
+ au.addEventListener('error',function(){if(mode==='el'&&!abuf){say('')}});
+ tap($('pp'),function(){isPlaying()?pause():play()});
+ tap($('bk'),function(){seek(cur()-10)});
+ tap($('fw'),function(){seek(cur()+10)});
+ tap($('lp'),function(){aLoop=!aLoop;au.loop=aLoop;$('lp').className='bt sm'+(aLoop?' act':'')});
+ tap($('mt'),function(){aMuted=!aMuted;au.muted=aMuted;if(aGain)aGain.gain.value=aMuted?0:1;$('mt').className='bt sm'+(aMuted?' act':'')});
+ var drag=false;function at(e){var r=bar.getBoundingClientRect(),x=(e.touches?e.touches[0].clientX:e.clientX)-r.left,p=Math.max(0,Math.min(1,x/r.width)),d=dur();var t=p*d;if(mode==='wa'){aOff=t;if(aPlaying)waStart()}else au.currentTime=t;paint()}
+ bar.addEventListener('mousedown',function(e){drag=true;userTap=true;at(e)});bar.addEventListener('touchstart',function(e){drag=true;userTap=true;at(e)},{passive:true});
+ window.addEventListener('mousemove',function(e){if(drag)at(e)});window.addEventListener('touchmove',function(e){if(drag)at(e)},{passive:true});
+ window.addEventListener('mouseup',function(){drag=false});window.addEventListener('touchend',function(){drag=false});
+ setTimeout(play,300)
+}else{$('pp').style.opacity='.4';ct.className='ct';say('Audio cannot be embedded in this card.')}
+setTimeout(function(){center(Math.max(0,act))},300);paint();
+})();</script>`
+    }
+
+    // ─────────── main flow ───────────
+    const query = String(text || (Array.isArray(args) ? args.join(' ') : '') || '').trim()
+
+    if (!query) {
+        mzazireply(
+            `╭─「 *MZAZI TECH* 」
+│
+├ 🎧 *PLAY — MUSIC PLAYER*
+├ ▣ Format : .play <song title / YouTube link>
+├ ▣ Example: .play Alan Walker Faded
+├ ▣ Features: Vinyl Player • Synced Lyrics
+│
+╰─ _Powered by Mzazi Tech Inc._`
+        )
+        break
+    }
+
+    await mzazireply('⏳ Searching for the song...')
+
+    try {
+        const video = await findVideo(query)
+        if (!video?.id || !video?.url) throw new Error('YouTube video not found.')
+
+        const { artist, track } = splitTitle(video.title, video.channel)
+        const fullSec = toSec(video.duration)
+        const c = cfg()
+
+        const [audioResult, coverResult, lyricsResult] = await Promise.allSettled([
+            getAudio(video),
+            getCover(video.id),
+            getLyrics(video)
+        ])
+
+        if (audioResult.status !== 'fulfilled' || !audioResult.value?.length) {
+            throw new Error(audioResult.reason?.message || 'Failed to fetch YouTube audio.')
+        }
+
+        const audioBuf = audioResult.value
+        const cover = coverResult.status === 'fulfilled' ? coverResult.value : ''
+        const lyrics = lyricsResult.status === 'fulfilled' ? lyricsResult.value : { mode: 'none', lines: [] }
+
+        const clip = await makeClip(
+            audioBuf,
+            Number(c.clipSec) > 0 ? Math.max(20, Number(c.clipSec)) : 0,
+            Number(c.kbps) > 0 ? Math.max(12, Number(c.kbps)) : 0,
+            Number(c.maxKB) > 0 ? Number(c.maxKB) : 640
+        )
+
+        if (!clip?.data?.length) throw new Error('Failed to build the audio player.')
+
+        const audioUri = `data:${clip.mime};base64,${clip.data.toString('base64')}`
+
+        const htmlPayload = buildHtml({
+            title: lyrics.title || track || video.title,
+            artist: lyrics.artist || artist || video.channel || 'YouTube',
+            cover,
+            audio: audioUri,
+            lyrics,
+            fullSec,
+            clipSec: clip.sec || fullSec,
+            fullAudioSent: c.fallbackAudio === true
+        })
+
+        const rich = new _AIRich(client, { dynamic: true, unsupportedTypeAlert: false })
+        rich.addSection({
+            view_model: {
+                primitive: {
+                    __typename: 'GenAIaeacdsnwHtmlPrimitive',
+                    payload: htmlPayload,
+                    trusted_sources: []
+                },
+                __typename: 'GenAISingleLayoutViewModel'
+            }
+        })
+
+        await rich.send(m.chat, {
+            quoted: m,
+            includesUnifiedResponse: true,
+            includesSubmessages: false,
+            forwarded: true,
+            notification: false
+        })
+
+        if (c.fallbackAudio === true) {
+            await client.sendMessage(m.chat, {
+                audio: audioBuf,
+                mimetype: 'audio/mpeg',
+                ptt: false,
+                fileName: `${(track || video.title || 'audio').slice(0, 80)}.mp3`,
+                contextInfo: {
+                    externalAdReply: {
+                        title: video.title || track || 'YouTube Audio',
+                        body: `${artist || video.channel || 'YouTube'}${video.duration ? ` • ${video.duration}` : ''}`,
+                        thumbnail: cover ? Buffer.from(cover.split(',')[1], 'base64') : undefined,
+                        sourceUrl: video.url,
+                        mediaType: 2,
+                        renderLargerThumbnail: true
+                    }
+                }
+            }, { quoted: m })
+        }
+
+        await mzazireply(
+            `✅ *PLAY SUCCESS*
+
+╭─「 *MZAZI TECH* 」
+│
+├ 🎵 Title   : ${(track || video.title).slice(0, 60)}
+├ 🎤 Artist  : ${(artist || video.channel || 'Unknown').slice(0, 40)}
+├ ⏱ Length  : ${video.duration || '-'}
+├ 📝 Lyrics  : ${lyrics.mode === 'sync' ? 'Synced' : lyrics.mode === 'plain' ? 'Plain' : 'Missing'}
+├ 🟢 Status  : Archived
+│
+╰─ _Powered by Mzazi Tech Inc._`
+        )
+
+    } catch (err) {
+        console.error('[PLAY]', err)
+        mzazireply(
+            `❌ *PLAY FAILED*
+
+╭─「 *MZAZI TECH* 」
+│
+├ ⚠️ Error   : ${String(err?.message || 'Unknown error').slice(0, 120)}
+├ 🔁 Retry   : resend or try another title
+│
+╰─ _Powered by Mzazi Tech Inc._`
+        )
+    }
+}
+break;
             case "play10": {
 if (!text) {
     return mzazireply(
