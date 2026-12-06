@@ -258,6 +258,7 @@ app.get('/health', async (req, res) => {
     db: kv.enabled() ? (kv.initError() ? 'error' : 'postgres') : 'none',
     keepAlive: SELF_URL || null,
     commands,
+    commandHandler: caseStatus,
     sessions: rows.map((r) => ({ number: r.number, online: r.online })),
     time: new Date().toISOString(),
   });
@@ -668,6 +669,21 @@ async function boot() {
 
   await kv.init();
   await users.init();
+
+  // case.js now carries every command as a generated `case … :` block and is
+  // ~1.6 MB, but whatsapp.js requires it lazily — on the first incoming message.
+  // A syntax error there would therefore appear in a customer's chat rather than
+  // at deploy time. Load it once here so a broken build fails loudly in the log
+  // and /health, while the panel still answers.
+  let caseStatus = 'unknown';
+  try {
+    const handler = require('./case');
+    const mb = (fs.statSync(path.join(__dirname, 'case.js')).size / 1048576).toFixed(1);
+    caseStatus = `loaded (${typeof handler}, ${mb} MB)`;
+  } catch (e) {
+    caseStatus = `FAILED: ${e.message.split('\n')[0]}`;
+  }
+  log(`case.js ${caseStatus}`);
 
   // The command registry lives on mzazi.shop, and nothing else in this entry
   // point ever fetched it — so every number paired here booted with an empty
