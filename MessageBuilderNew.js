@@ -35,7 +35,7 @@ const {
     generateWAMessageFromContent,
     prepareWAMessageMedia,
     generateMessageIDV2
-} = require('@whiskeysockets/baileys');
+} = require('mzazibaileys');
 
 const crypto = require('crypto');
 const sharp = require('sharp');
