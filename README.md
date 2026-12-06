@@ -3,9 +3,10 @@
 > ### Deployed on Render with a web pairing panel
 >
 > This build starts with `node web.js` instead of `node index.js`: no Telegram bot is
-> needed, and a number is linked from the panel page at `/` (enter the phone number →
-> pairing code on screen → confirm on the phone). Sessions are stored in Postgres, so
-> a redeploy or a free-plan restart does not unlink the number.
+> needed. People create an account at `/signup`, sign in at `/login`, and pair a number
+> from the dashboard at `/` (phone number → pairing code on screen → confirm on the
+> phone). Sessions and accounts live in Postgres, so a redeploy or a free-plan restart
+> does not unlink the number.
 >
 > See **[DEPLOY-RENDER.md](DEPLOY-RENDER.md)** for the env vars, the deploy steps and
 > the behaviour that differs from a Pterodactyl install.

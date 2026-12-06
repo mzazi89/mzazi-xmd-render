@@ -1,18 +1,20 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// MZAZI XMD — Render entry point + web pairing panel.
+// MZAZI XMD — Render entry point, web pairing panel and accounts.
 //
-// This is the same bot as index.js (same whatsapp.js, same case.js, same command
-// set) started without the Telegram side:
+// Same bot as index.js (same whatsapp.js, same case.js, same command set) started
+// without Telegram:
 //
 //   index.js   Telegram bot  →  pairing codes typed into Telegram
-//   web.js     this file     →  pairing codes issued on the panel page
+//   web.js     this file     →  accounts + pairing codes on the website
 //
-// What the web entry adds:
-//   • GET  /              the pairing panel (one number at a time)
-//   • POST /api/pair      phone number → WhatsApp pairing code
-//   • GET  /api/state     live connection state for the panel
-//   • POST /api/unpair    unlink the paired number (removes it from the phone)
-//   • GET  /health        health check / Render keep-alive target
+// Pages
+//   GET  /login  /signup      real accounts (email + scrypt password, 30-day cookie)
+//   GET  /                    dashboard: pair a number, watch its state, unlink it
+// API
+//   POST /api/auth/signup     POST /api/auth/login     POST /api/auth/logout
+//   GET  /api/me              GET  /api/state
+//   POST /api/pair            POST /api/unpair
+//   GET  /health              GET  /api/diag
 //
 // Sessions survive restarts because credentials live in Postgres (lib/authState)
 // — Render's free plan has no disk.
@@ -22,12 +24,14 @@ require('./lib/logGuard');
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const express = require('express');
 
 const config = require('./settings');
 const kv = require('./lib/kv');
 const authState = require('./lib/authState');
 const sessionStore = require('./lib/sessionStore');
+const users = require('./lib/users');
 const { validatePhoneNumber, formatPairingCode } = require('./helper/generate');
 
 const {
@@ -38,34 +42,82 @@ const {
 } = require('./whatsapp');
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
-const PANEL_PASSWORD = (process.env.PANEL_PASSWORD || '').trim();
-const MAX_SESSIONS = Math.max(1, parseInt(process.env.MAX_SESSIONS || '1', 10));
+const MAX_SESSIONS = Math.max(1, parseInt(process.env.MAX_SESSIONS || '3', 10));
+const NUMBERS_PER_USER = Math.max(1, parseInt(process.env.NUMBERS_PER_USER || '1', 10));
+const ALLOW_SIGNUP = String(process.env.ALLOW_SIGNUP || '1') !== '0';
+// Optional shared invite code: without it, anyone who finds the URL can create an
+// account and pair a number onto your free instance.
+const SIGNUP_CODE = (process.env.SIGNUP_CODE || '').trim();
+const COOKIE = 'xmd_session';
 
 const startedAt = Date.now();
 
-// One pairing in flight at a time: each request opens a WhatsApp socket and asks
-// for a code, and a burst of them looks like an attack from the number.
-let pairingInFlight = null; // { phone, at }
+// One pairing attempt per number at a time, with the code kept so a page reload
+// shows the same code instead of an empty form.
+const pairing = new Map(); // number -> { phone, code, at, userId }
 
-// Phones currently being (re)connected, so the watchdog cannot open a second
-// socket for the same number.
+// Sockets being (re)opened by this layer, so the watchdog cannot double up.
 const connecting = new Set();
 
 function log(...args) {
   console.log('[web]', ...args);
 }
 
-// ─── Auth (panel password) ───────────────────────────────────────────────────
-function panelKeyFrom(req) {
-  return String(
-    req.get('x-panel-key') || req.query.key || (req.body && req.body.key) || ''
-  ).trim();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ─── Cookies ─────────────────────────────────────────────────────────────────
+function readCookie(req, name) {
+  const header = req.headers.cookie;
+  if (!header) return '';
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    if (part.slice(0, idx).trim() === name) return decodeURIComponent(part.slice(idx + 1).trim());
+  }
+  return '';
 }
 
-function requirePanelKey(req, res, next) {
-  if (!PANEL_PASSWORD) return next(); // open panel: local/dev runs only
-  if (panelKeyFrom(req) === PANEL_PASSWORD) return next();
-  return res.status(401).json({ error: 'Panel password required' });
+function setCookie(req, res, name, value, maxAgeSeconds) {
+  const secure = req.secure || String(req.get('x-forwarded-proto') || '').includes('https');
+  const bits = [
+    `${name}=${encodeURIComponent(value)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${maxAgeSeconds}`,
+  ];
+  if (secure) bits.push('Secure');
+  res.append('Set-Cookie', bits.join('; '));
+}
+
+// ─── Auth middleware ─────────────────────────────────────────────────────────
+async function currentUser(req) {
+  const token = readCookie(req, COOKIE);
+  if (!token) return null;
+  const user = await users.userForToken(token);
+  if (!user) return null;
+  req.sessionToken = token;
+  return user;
+}
+
+function requireUserApi(req, res, next) {
+  currentUser(req)
+    .then((user) => {
+      if (!user) return res.status(401).json({ error: 'Not signed in' });
+      req.user = user;
+      next();
+    })
+    .catch(next);
+}
+
+function requireUserPage(req, res, next) {
+  currentUser(req)
+    .then((user) => {
+      if (!user) return res.redirect('/login');
+      req.user = user;
+      next();
+    })
+    .catch(next);
 }
 
 // ─── Session helpers ─────────────────────────────────────────────────────────
@@ -94,6 +146,25 @@ async function hasCreds(number) {
   }
 }
 
+/** Remove every trace of a session that never finished pairing. */
+async function wipeSession(number) {
+  const conn = activeSessions.get(number);
+  if (conn) {
+    try {
+      conn.end(undefined);
+    } catch {}
+  }
+  activeSessions.delete(number);
+  sessionTelemetry.delete(number);
+  if (kv.enabled()) {
+    await kv.del(`auth:${number}:creds`).catch(() => {});
+    await kv.del(`auth:${number}:keys`).catch(() => {});
+  }
+  try {
+    fs.rmSync(`./database/sessions/${number}`, { recursive: true, force: true });
+  } catch {}
+}
+
 async function startSession(number) {
   if (connecting.has(number) || activeSessions.has(number)) return;
   connecting.add(number);
@@ -103,14 +174,42 @@ async function startSession(number) {
   } catch (e) {
     log(`session ${number} failed to start: ${e.message}`);
   } finally {
-    // Hold the guard briefly: connectToWhatsApp returns before the socket opens.
     setTimeout(() => connecting.delete(number), 20000).unref?.();
   }
 }
 
+/** Codes come back as ABCD-EFGH; the fork brands them, so normalise for display. */
+function asDisplayCode(code) {
+  const plain = String(code || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  return plain.length === 8 ? formatPairingCode(plain) : plain || String(code || '');
+}
+
+// ─── Simple login throttle ───────────────────────────────────────────────────
+const attempts = new Map(); // key -> { count, until }
+function throttled(key) {
+  const rec = attempts.get(key);
+  if (!rec) return false;
+  if (Date.now() > rec.until) {
+    attempts.delete(key);
+    return false;
+  }
+  return rec.count >= 8;
+}
+function noteFailure(key) {
+  const rec = attempts.get(key) || { count: 0, until: Date.now() + 10 * 60 * 1000 };
+  rec.count += 1;
+  rec.until = Date.now() + 10 * 60 * 1000;
+  attempts.set(key, rec);
+}
+function clearFailures(key) {
+  attempts.delete(key);
+}
+
 // ─── HTTP app ────────────────────────────────────────────────────────────────
 const app = express();
+app.disable('x-powered-by');
 app.use(express.json({ limit: '32kb' }));
+app.use(express.static(path.join(__dirname, 'public'), { index: false, maxAge: '1h' }));
 app.use((req, res, next) => {
   res.set('X-Content-Type-Options', 'nosniff');
   res.set('Referrer-Policy', 'no-referrer');
@@ -122,7 +221,7 @@ app.get('/health', async (req, res) => {
   res.json({
     status: 'ok',
     service: 'MZAZI XMD',
-    version: '1.0.0',
+    version: '1.1.0',
     uptime: Math.floor((Date.now() - startedAt) / 1000),
     db: kv.enabled() ? (kv.initError() ? 'error' : 'postgres') : 'none',
     keepAlive: SELF_URL || null,
@@ -131,17 +230,246 @@ app.get('/health', async (req, res) => {
   });
 });
 
+// ─── Pages ───────────────────────────────────────────────────────────────────
+const page = (file) => (req, res) => res.sendFile(path.join(__dirname, 'public', file));
+
+app.get('/login', (req, res, next) => {
+  currentUser(req)
+    .then((user) => (user ? res.redirect('/') : page('login.html')(req, res)))
+    .catch(next);
+});
+
+app.get('/signup', (req, res, next) => {
+  currentUser(req)
+    .then((user) => (user ? res.redirect('/') : page('signup.html')(req, res)))
+    .catch(next);
+});
+
+app.get('/', requireUserPage, (req, res) => res.sendFile(path.join(__dirname, 'public', 'dashboard.html')));
+
+// ─── Auth API ────────────────────────────────────────────────────────────────
+app.get('/api/auth/config', (req, res) => {
+  res.json({ signup: ALLOW_SIGNUP, needsCode: Boolean(SIGNUP_CODE) });
+});
+
+app.post('/api/auth/signup', async (req, res) => {
+  if (!ALLOW_SIGNUP) return res.status(403).json({ error: 'Signups are closed on this deployment.' });
+  const email = String((req.body && req.body.email) || '');
+  const password = String((req.body && req.body.password) || '');
+  if (SIGNUP_CODE && String((req.body && req.body.code) || '').trim() !== SIGNUP_CODE) {
+    return res.status(403).json({ error: 'Invite code is not correct.' });
+  }
+  const ip = req.ip || 'unknown';
+  if (throttled(`signup:${ip}`)) {
+    return res.status(429).json({ error: 'Too many attempts. Try again in a few minutes.' });
+  }
+  try {
+    const created = await users.createUser(email, password);
+    const session = await users.createSession(created.id);
+    setCookie(req, res, COOKIE, session.token, users.SESSION_DAYS * 24 * 3600);
+    log(`new account ${created.email}`);
+    res.json({ ok: true, user: { email: created.email } });
+  } catch (e) {
+    noteFailure(`signup:${ip}`);
+    res.status(e.status || 500).json({ error: e.message || 'Could not create the account.' });
+  }
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  const email = String((req.body && req.body.email) || '');
+  const password = String((req.body && req.body.password) || '');
+  const key = `login:${req.ip || 'unknown'}:${email.toLowerCase()}`;
+  if (throttled(key)) {
+    return res.status(429).json({ error: 'Too many attempts. Try again in a few minutes.' });
+  }
+  try {
+    const user = await users.authenticate(email, password);
+    if (!user) {
+      noteFailure(key);
+      return res.status(401).json({ error: 'Wrong email or password.' });
+    }
+    clearFailures(key);
+    const session = await users.createSession(user.id);
+    setCookie(req, res, COOKIE, session.token, users.SESSION_DAYS * 24 * 3600);
+    res.json({ ok: true, user });
+  } catch (e) {
+    res.status(500).json({ error: 'Could not sign in right now.' });
+  }
+});
+
+app.post('/api/auth/logout', async (req, res) => {
+  const token = readCookie(req, COOKIE);
+  await users.destroySession(token).catch(() => {});
+  setCookie(req, res, COOKIE, '', 0);
+  res.json({ ok: true });
+});
+
+app.get('/api/me', requireUserApi, (req, res) => {
+  res.json({ user: { id: req.user.id, email: req.user.email }, allowSignup: ALLOW_SIGNUP });
+});
+
+// ─── State ───────────────────────────────────────────────────────────────────
+app.get('/api/state', requireUserApi, async (req, res) => {
+  const owned = await users.numbersForUser(req.user.id);
+  const rows = registry().filter((r) => owned.includes(String(r.number)));
+  const mine = Array.from(pairing.values()).find(
+    (p) => p.userId === req.user.id && Date.now() - p.at < 15 * 60 * 1000
+  );
+  res.json({
+    service: config.botName,
+    user: { email: req.user.email },
+    db: kv.enabled() ? (kv.initError() ? 'error' : 'postgres') : 'none',
+    uptime: Math.floor((Date.now() - startedAt) / 1000),
+    limits: { numbersPerUser: NUMBERS_PER_USER, maxSessions: MAX_SESSIONS },
+    sessions: rows,
+    pairing: mine ? { phone: mine.phone, code: mine.code, requestedAt: mine.at } : null,
+  });
+});
+
+// ─── Pairing ─────────────────────────────────────────────────────────────────
+app.post('/api/pair', requireUserApi, async (req, res) => {
+  const raw = String((req.body && req.body.phone) || '').replace(/[^0-9]/g, '');
+  const phone = validatePhoneNumber(raw);
+  if (!phone) {
+    return res.status(400).json({
+      error:
+        'Enter the number in full international format, digits only — country code first, no + and no leading 0. Example: 254712345678',
+    });
+  }
+
+  const ownedByUser = await users.numbersForUser(req.user.id);
+  if (!ownedByUser.includes(phone) && ownedByUser.length >= NUMBERS_PER_USER) {
+    return res.status(409).json({
+      error: `This account already holds +${ownedByUser[0]}. Unlink it before pairing another number.`,
+    });
+  }
+
+  const ownerId = await users.ownerOf(phone);
+  if (ownerId && ownerId !== req.user.id) {
+    return res.status(409).json({ error: 'That number is linked to another account.' });
+  }
+
+  const rows = registry();
+  const mine = rows.find((r) => String(r.number) === phone);
+  if (mine && mine.online) {
+    await users.setNumberOwner(phone, req.user.id);
+    return res.json({ already: true, phone, code: null, message: 'This number is already connected.' });
+  }
+
+  if (rows.length >= MAX_SESSIONS && !mine) {
+    return res.status(409).json({
+      error: 'This deployment is at its session limit. Unlink a number first.',
+    });
+  }
+
+  // Same number asked again while a code is still live: hand back the code
+  // instead of refusing. Reloading the page should never feel like an error.
+  const pending = pairing.get(phone);
+  if (pending && Date.now() - pending.at < 3 * 60 * 1000) {
+    return res.json({ ok: true, phone, code: pending.code, formatted: asDisplayCode(pending.code), reused: true });
+  }
+
+  try {
+    // A previous attempt that never completed leaves unregistered credentials
+    // behind; WhatsApp closes the socket immediately for those ("Connection
+    // Closed"), so start from a clean slate every time.
+    if (await hasCreds(phone)) {
+      const registered = activeSessions.has(phone);
+      if (!registered) {
+        log(`clearing unfinished pairing state for ${phone}`);
+        await wipeSession(phone);
+      }
+    }
+
+    let code = null;
+    let lastError = null;
+    for (let attempt = 1; attempt <= 2 && !code; attempt++) {
+      try {
+        code = await requestPairingCode(phone, null, {
+          notifyTelegram: false,
+          onPaired: async (conn, number) => {
+            log(`number ${number} accepted the code — starting full session`);
+            await sessionStore.add(number);
+            await sessionStore.setActive(number, true);
+            await users.setNumberOwner(number, req.user.id).catch(() => {});
+            pairing.delete(number);
+            // This socket only carried the pairing handshake; close it and let
+            // the close handler bring up the real session with all handlers.
+            setTimeout(() => {
+              try {
+                conn.end(undefined);
+              } catch {}
+            }, 1200);
+            setTimeout(() => {
+              if (!activeSessions.has(number)) startSession(number);
+            }, 12000);
+          },
+        });
+      } catch (e) {
+        lastError = e;
+        const retryable = /closed|timed out|timeout|Connection Failure|ECONNRESET/i.test(e.message || '');
+        if (!retryable || attempt === 2) throw e;
+        log(`pairing attempt ${attempt} failed for ${phone} (${e.message}) — retrying once`);
+        await wipeSession(phone);
+        await sleep(4000);
+      }
+    }
+
+    const display = asDisplayCode(code);
+    pairing.set(phone, { phone, code: display, at: Date.now(), userId: req.user.id });
+    await users.setNumberOwner(phone, req.user.id);
+    log(`pairing code issued for ${phone}`);
+    res.json({ ok: true, phone, code: display, formatted: display });
+  } catch (e) {
+    log(`pair failed for ${phone}: ${e.message}`);
+    pairing.delete(phone);
+    await users.removeNumberOwner(phone).catch(() => {});
+    res.status(502).json({
+      error:
+        e.message === 'This number is already registered.'
+          ? 'WhatsApp says this number is already linked. Open WhatsApp → Linked devices, remove the old entry, then try again.'
+          : `WhatsApp refused the pairing code (${e.message}). Check the number and try again in a minute.`,
+    });
+  }
+});
+
+app.post('/api/unpair', requireUserApi, async (req, res) => {
+  const requested = String((req.body && req.body.phone) || '').replace(/[^0-9]/g, '');
+  const owned = await users.numbersForUser(req.user.id);
+  const target = requested || owned[0];
+  if (!target || !owned.includes(String(target))) {
+    return res.status(404).json({ error: 'No paired number on this account.' });
+  }
+
+  const conn = activeSessions.get(target);
+  if (conn) {
+    try {
+      await conn.logout();
+    } catch {
+      try {
+        conn.end(undefined);
+      } catch {}
+    }
+  }
+  await wipeSession(target);
+  pairing.delete(String(target));
+  await sessionStore.remove(String(target));
+  await users.removeNumberOwner(String(target)).catch(() => {});
+  log(`unlinked ${target} for ${req.user.email}`);
+  res.json({ ok: true, phone: String(target) });
+});
+
 // ─── Diagnostics ─────────────────────────────────────────────────────────────
 // Loads the parts that only fail at message time (the command engine pulls in
 // native modules) so a broken deployment is visible before a number is paired.
-app.get('/api/diag', requirePanelKey, async (req, res) => {
+app.get('/api/diag', requireUserApi, async (req, res) => {
   const out = { node: process.version, db: kv.enabled() ? 'postgres' : 'none' };
   const probe = (name, fn) => {
     try {
       const value = fn();
       out[name] = value === undefined ? 'ok' : value;
     } catch (e) {
-      out[name] = 'error: ' + e.message;
+      out[name] = 'error: ' + e.message.split('\n')[0];
     }
   };
   probe('case', () => {
@@ -161,139 +489,12 @@ app.get('/api/diag', requirePanelKey, async (req, res) => {
   } catch (e) {
     out.prisma = 'error: ' + e.message.split('\n')[0];
   }
-  res.json(out);
-});
-
-app.get('/', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'pair.html'));
-});
-
-app.get('/api/state', requirePanelKey, async (req, res) => {
-  const rows = registry();
-  res.json({
-    service: config.botName,
-    protected: Boolean(PANEL_PASSWORD),
-    db: kv.enabled() ? (kv.initError() ? 'error' : 'postgres') : 'none',
-    uptime: Math.floor((Date.now() - startedAt) / 1000),
-    sessions: rows,
-    pairing: pairingInFlight
-      ? { phone: pairingInFlight.phone, requestedAt: pairingInFlight.at }
-      : null,
-  });
-});
-
-app.post('/api/pair', requirePanelKey, async (req, res) => {
-  const raw = String((req.body && req.body.phone) || '').replace(/[^0-9]/g, '');
-  const phone = validatePhoneNumber(raw);
-  if (!phone) {
-    return res.status(400).json({
-      error:
-        'Enter the number in full international format, digits only — country code first, no + and no leading 0. Example: 254712345678',
-    });
-  }
-
-  const rows = registry();
-  const already = rows.find((r) => String(r.number) === phone);
-  if (already && already.online) {
-    return res.json({ already: true, phone, message: 'This number is already connected.' });
-  }
-
-  // One number at a time on this deployment.
-  const others = rows.filter((r) => String(r.number) !== phone && r.active !== false);
-  if (others.length >= MAX_SESSIONS) {
-    return res.status(409).json({
-      error: `This deployment is already paired with +${others[0].number}. Unlink it first — one number at a time.`,
-    });
-  }
-
-  if (pairingInFlight && Date.now() - pairingInFlight.at < 25000) {
-    return res.status(429).json({
-      error: `A code was just requested for +${pairingInFlight.phone}. Give it a moment before asking again.`,
-    });
-  }
-
-  if (await hasCreds(phone)) {
-    // Credentials exist and the socket is not online: a fresh code cannot be
-    // issued for a registered session — it has to be unlinked first.
-    return res.status(409).json({
-      error:
-        'This number already has a stored session. If it is not connecting, unlink it first, then pair again.',
-    });
-  }
-
-  pairingInFlight = { phone, at: Date.now() };
   try {
-    const code = await requestPairingCode(phone, null, {
-      notifyTelegram: false,
-      onPaired: async (conn, number) => {
-        log(`number ${number} accepted the code — starting full session`);
-        await sessionStore.add(number);
-        await sessionStore.setActive(number, true);
-        // This socket only carried the pairing handshake. Close it and let the
-        // close handler bring up the real session with all handlers attached.
-        setTimeout(() => {
-          try {
-            conn.end(undefined);
-          } catch {}
-        }, 1200);
-        // The close handler in whatsapp.js normally brings the real session up.
-        // Only start one if it has not, and never alongside it: two sockets on
-        // one credential pair is a Bad MAC loop.
-        setTimeout(() => {
-          if (!activeSessions.has(number)) startSession(number);
-        }, 12000);
-      },
-    });
-    res.json({
-      ok: true,
-      phone,
-      code,
-      formatted: formatPairingCode(String(code).replace(/-/g, '')),
-    });
+    out.users = await users.countUsers();
   } catch (e) {
-    log(`pair failed for ${phone}: ${e.message}`);
-    res.status(500).json({
-      error:
-        e.message === 'This number is already registered.'
-          ? 'This number is already registered on WhatsApp. Open WhatsApp → Linked devices and unlink the old entry, then try again.'
-          : e.message || 'Could not request a pairing code.',
-    });
-  } finally {
-    setTimeout(() => {
-      if (pairingInFlight && pairingInFlight.phone === phone) pairingInFlight = null;
-    }, 180000).unref?.();
+    out.users = 'error: ' + e.message.split('\n')[0];
   }
-});
-
-app.post('/api/unpair', requirePanelKey, async (req, res) => {
-  const number = String((req.body && req.body.phone) || '').replace(/[^0-9]/g, '');
-  const target = number || (registry()[0] || {}).number;
-  if (!target) return res.status(400).json({ error: 'No paired number to unlink.' });
-
-  const conn = activeSessions.get(target);
-  if (conn) {
-    try {
-      await conn.logout();
-    } catch {
-      try {
-        conn.end(undefined);
-      } catch {}
-    }
-  }
-  activeSessions.delete(target);
-  sessionTelemetry.delete(target);
-
-  if (kv.enabled()) {
-    await kv.del(`auth:${target}:creds`).catch(() => {});
-    await kv.del(`auth:${target}:keys`).catch(() => {});
-  }
-  try {
-    fs.rmSync(`./database/sessions/${target}`, { recursive: true, force: true });
-  } catch {}
-
-  await sessionStore.remove(target);
-  log(`unlinked ${target}`);
-  res.json({ ok: true, phone: target });
+  res.json(out);
 });
 
 app.use((req, res) => res.status(404).json({ error: 'not found' }));
@@ -304,6 +505,7 @@ async function boot() {
   fs.mkdirSync('./database/sessions', { recursive: true });
 
   await kv.init();
+  await users.init();
   await sessionStore.restore();
   sessionStore.startMirror();
 
@@ -311,7 +513,7 @@ async function boot() {
   if (rows.length) log(`restored ${rows.length} paired number(s) from the database`);
 
   app.listen(PORT, () => {
-    log(`listening on :${PORT}${PANEL_PASSWORD ? ' (panel password set)' : ''}`);
+    log(`listening on :${PORT} (accounts: signup ${ALLOW_SIGNUP ? 'open' : 'closed'})`);
   });
 
   // Sessions boot in the background so the panel answers immediately.
@@ -332,10 +534,9 @@ async function boot() {
 setInterval(() => {
   for (const row of sessionStore.list()) {
     if (row.active === false) continue;
-    const pairing = pairingInFlight && pairingInFlight.phone === row.number;
-    if (pairing && Date.now() - pairingInFlight.at < 240000) continue;
+    const pending = pairing.get(String(row.number));
+    if (pending && Date.now() - pending.at < 4 * 60 * 1000) continue;
     if (activeSessions.has(row.number) || connecting.has(row.number)) continue;
-    liveState(row.number);
     startSession(row.number);
   }
 }, 45000).unref?.();
@@ -360,8 +561,6 @@ if (SELF_URL) {
 }
 
 // ─── Shutdown ────────────────────────────────────────────────────────────────
-// Render sends SIGTERM before killing the container; flush credentials first so a
-// deploy cannot lose the handshake that just completed.
 async function shutdown(signal) {
   log(`${signal} — flushing credentials`);
   try {

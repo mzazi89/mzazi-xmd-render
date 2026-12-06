@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#050f24" />
+<title>MZAZI XMD — Dashboard</title>
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <div class="logo">XMD</div>
+    <div class="titles">
+      <h1>MZAZI XMD</h1>
+      <p id="who">Loading…</p>
+    </div>
+    <button class="link" id="logout" style="margin-left:auto">Sign out</button>
+  </header>
+
+  <section class="card" id="statusCard">
+    <div class="row">
+      <div class="label">Session</div>
+      <div class="pill" id="dbPill">—</div>
+    </div>
+    <div class="status">
+      <span class="dot" id="dot"></span>
+      <div>
+        <div class="statusText" id="statusText">Checking…</div>
+        <div class="sub" id="statusSub">—</div>
+      </div>
+    </div>
+    <div id="unpairWrap" class="hidden">
+      <button class="ghost" id="unpairBtn">Unlink this number</button>
+    </div>
+  </section>
+
+  <section class="card hidden" id="pairCard">
+    <div class="label">Pair a number</div>
+    <p class="hint" style="margin-bottom:10px">Country code first, digits only. Example: <b>254712345678</b></p>
+    <input id="phone" type="tel" inputmode="numeric" placeholder="254712345678" autocomplete="off" />
+    <button id="pairBtn">Get pairing code</button>
+    <div class="err hidden" id="pairErr"></div>
+  </section>
+
+  <section class="card hidden" id="codeCard">
+    <div class="codeBox">
+      <div class="label">Pairing code</div>
+      <div class="code" id="code">— —</div>
+      <div class="codePhone" id="codePhone"></div>
+    </div>
+    <ol class="steps">
+      <li>Open <b>WhatsApp</b> on that phone</li>
+      <li>Tap <b>⋮ Settings → Linked devices</b></li>
+      <li>Tap <b>Link with phone number</b></li>
+      <li>Enter the code above</li>
+    </ol>
+    <p class="hint">The code expires in a few minutes. This page updates by itself the moment the number connects.</p>
+    <button class="ghost" id="newCodeBtn" style="margin-top:14px">Request a new code</button>
+  </section>
+
+  <footer>MZAZI XMD · sessions are stored in Postgres so a redeploy does not unlink the number</footer>
+</main>
+
+<script>
+(function () {
+  var pending = null;
+  var pollTimer = null;
+  var $ = function (id) { return document.getElementById(id); };
+  function text(el, v) { el.textContent = v; }
+
+  function pretty(code) {
+    var c = String(code || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    return c.length === 8 ? c.slice(0, 4) + ' - ' + c.slice(4) : c;
+  }
+
+  function render(state) {
+    var session = (state.sessions || [])[0];
+    var connected = session && session.online;
+    text($('dbPill'), 'db: ' + state.db);
+
+    if (state.pairing) pending = state.pairing;
+
+    if (connected) {
+      $('dot').className = 'dot on';
+      text($('statusText'), 'Connected');
+      text($('statusSub'), '+' + session.number + (session.battery != null ? ' · battery ' + session.battery + '%' : ''));
+      hide($('pairCard')); hide($('codeCard')); show($('unpairWrap'));
+      pending = null;
+    } else if (pending) {
+      $('dot').className = 'dot wait';
+      text($('statusText'), 'Waiting for the code');
+      text($('statusSub'), 'Pairing +' + pending.phone + ' — enter the code on the phone');
+      text($('code'), pretty(pending.code));
+      text($('codePhone'), '+' + pending.phone);
+      hide($('pairCard')); show($('codeCard')); hide($('unpairWrap'));
+    } else if (session) {
+      $('dot').className = 'dot wait';
+      text($('statusText'), 'Paired, reconnecting');
+      text($('statusSub'), '+' + session.number + ' — the socket is coming back up');
+      hide($('pairCard')); hide($('codeCard')); show($('unpairWrap'));
+    } else {
+      $('dot').className = 'dot';
+      text($('statusText'), 'Not paired');
+      text($('statusSub'), 'No WhatsApp number is linked to this account yet');
+      show($('pairCard')); hide($('codeCard')); hide($('unpairWrap'));
+    }
+  }
+
+  function show(el) { el.classList.remove('hidden'); }
+  function hide(el) { el.classList.add('hidden'); }
+
+  function poll() {
+    fetch('/api/state')
+      .then(function (r) {
+        if (r.status === 401) { location.replace('/login'); throw new Error('auth'); }
+        return r.json();
+      })
+      .then(function (s) {
+        if (s.user) text($('who'), s.user.email);
+        render(s);
+      })
+      .catch(function () {});
+  }
+
+  function start() {
+    if (pollTimer) clearInterval(pollTimer);
+    poll();
+    pollTimer = setInterval(poll, 4000);
+  }
+
+  // ── pair ──
+  function requestCode() {
+    var phone = ($('phone').value || '').replace(/[^0-9]/g, '');
+    hide($('pairErr'));
+    if (phone.length < 10) {
+      show($('pairErr'));
+      text($('pairErr'), 'Enter the full number with country code — digits only.');
+      return;
+    }
+    var btn = $('pairBtn');
+    btn.disabled = true; text(btn, 'Requesting code…');
+
+    fetch('/api/pair', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: phone })
+    })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j }; }); })
+      .then(function (res) {
+        btn.disabled = false; text(btn, 'Get pairing code');
+        if (!res.j.ok && res.j.error) {
+          show($('pairErr')); text($('pairErr'), res.j.error);
+          return;
+        }
+        if (res.j.already) return poll();
+        pending = { phone: res.j.phone, code: res.j.code, requestedAt: Date.now() };
+        text($('code'), pretty(res.j.code));
+        text($('codePhone'), '+' + res.j.phone);
+        show($('codeCard')); hide($('pairCard'));
+        $('codeCard').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        poll();
+      })
+      .catch(function () {
+        btn.disabled = false; text(btn, 'Get pairing code');
+        show($('pairErr')); text($('pairErr'), 'Network error — try again.');
+      });
+  }
+
+  $('pairBtn').onclick = requestCode;
+  $('phone').addEventListener('keydown', function (e) { if (e.key === 'Enter') requestCode(); });
+
+  $('newCodeBtn').onclick = function () {
+    pending = null; hide($('codeCard')); show($('pairCard')); requestCode();
+  };
+
+  // ── unpair ──
+  $('unpairBtn').onclick = function () {
+    if (!confirm('Unlink this WhatsApp number? You will need the phone to pair again.')) return;
+    fetch('/api/unpair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      .then(function (r) { return r.json(); })
+      .then(function () { pending = null; $('phone').value = ''; poll(); })
+      .catch(function () {});
+  };
+
+  // ── sign out ──
+  $('logout').onclick = function () {
+    fetch('/api/auth/logout', { method: 'POST' })
+      .then(function () { location.replace('/login'); })
+      .catch(function () { location.replace('/login'); });
+  };
+
+  start();
+})();
+</script>
+</body>
+</html>

@@ -303,6 +303,29 @@ async function handleStatusMessage(conn, m, phoneNumber) {
 }
 
 // ================== MAIN CONNECTION LOGIC ==================
+// ── Connection attempt throttling ────────────────────────────────────────────
+// Guards against tight reconnect loops: a number may attempt a connection at
+// most once every 3 s, and repeated failures back off up to 60 s.
+const connectAttempts = new Map(); // number -> { at, fails }
+
+function canAttempt(phoneNumber) {
+  const rec = connectAttempts.get(phoneNumber);
+  if (!rec) return true;
+  return Date.now() - rec.at >= 3000;
+}
+
+function nextBackoff(phoneNumber) {
+  const rec = connectAttempts.get(phoneNumber) || { at: 0, fails: 0 };
+  rec.fails = Math.min(rec.fails + 1, 6);
+  rec.at = Date.now();
+  connectAttempts.set(phoneNumber, rec);
+  return Math.min(2000 * Math.pow(2, rec.fails - 1), 60000);
+}
+
+function noteConnected(phoneNumber) {
+  connectAttempts.delete(phoneNumber);
+}
+
 async function connectToWhatsApp(phoneNumber, telegramUserId) {
   const baileysApi = await getBaileysApi();
   const {
@@ -342,10 +365,21 @@ async function connectToWhatsApp(phoneNumber, telegramUserId) {
     updateSessionTelemetry(phoneNumber, update);
 
     if (connection === "close") {
-      const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
+      const statusCode = lastDisconnect?.error?.output?.statusCode;
+      // A socket that was never registered is a pairing that has not finished.
+      // Reconnecting it does nothing but hammer WhatsApp: every attempt closes
+      // again, ~2 s apart, and the answer to a pairing-code request becomes
+      // "Connection Closed". Only a registered session is worth reconnecting.
+      const registered = Boolean(state.creds && state.creds.registered);
+      const shouldReconnect =
+        statusCode !== DisconnectReason.loggedOut && registered && canAttempt(phoneNumber);
       if (shouldReconnect) {
-        console.log(`[..] Reconnecting ${phoneNumber}...`);
-        connectToWhatsApp(phoneNumber, telegramUserId);
+        const wait = nextBackoff(phoneNumber);
+        console.log(`[..] Reconnecting ${phoneNumber} in ${Math.round(wait / 1000)}s (code ${statusCode || 'none'})`);
+        setTimeout(() => connectToWhatsApp(phoneNumber, telegramUserId), wait);
+      } else if (!registered) {
+        console.log(`[!] ${phoneNumber} is not registered yet — staying offline until a pairing code is accepted`);
+        activeSessions.delete(phoneNumber);
       } else {
         activeSessions.delete(phoneNumber);
         const sessions = loadJSON("./database/paired.json", []);
@@ -356,6 +390,7 @@ async function connectToWhatsApp(phoneNumber, telegramUserId) {
     } else if (connection === "open") {
       console.log(`[+] Connected: ${phoneNumber}`);
       logSystem(`WhatsApp Connected: ${phoneNumber}`, "success");
+      noteConnected(phoneNumber);
       activeSessions.set(phoneNumber, conn);
 
       // Update paired.json status
@@ -809,11 +844,13 @@ async function requestPairingCode(phoneNumber, telegramUserId, options = {}) {
         }
       });
     } else if (connection === "close") {
-      const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
-      if (shouldReconnect) {
+      activeSessions.delete(phoneNumber);
+      const statusCode = lastDisconnect?.error?.output?.statusCode;
+      // Only hand over to the real session once the phone has actually accepted
+      // the code. An unregistered socket that closes is a failed/abandoned
+      // pairing, and reconnecting it just loops.
+      if (state.creds && state.creds.registered && statusCode !== DisconnectReason.loggedOut) {
         connectToWhatsApp(phoneNumber, telegramUserId);
-      } else {
-        activeSessions.delete(phoneNumber);
       }
     }
   });
