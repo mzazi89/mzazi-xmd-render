@@ -56,15 +56,21 @@ answer.
    - Add your SSH public key (`ssh-keygen -t ed25519` on your laptop if you
      don't have one).
 3. Open the panel port: **VCN → Security List → Add Ingress Rule** —
-   source `0.0.0.0/0`, TCP, destination port **3000**.
-4. SSH in and run the installer:
+   source `0.0.0.0/0`, TCP, destination port **3000**. The box's own iptables
+   ruleset is handled by the installer, but the cloud firewall is not.
+4. SSH in and run the installer — the repo is public, so no token is needed:
 
    ```bash
    ssh ubuntu@<public-ip>
-   sudo apt-get update && sudo apt-get install -y git
-   sudo git clone https://github.com/mzazi89/mzazi-xmd-render.git /opt/src
-   sudo bash /opt/src/deploy/install.sh
+   sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/mzazi89/mzazi-xmd-render/main/deploy/install.sh)"
    ```
+
+   If `curl` is missing: `sudo apt-get update && sudo apt-get install -y curl`.
+
+   *Out of capacity* on Ampere is normal in busy regions: try the other
+   availability domain, or a different home region (Johannesburg and Frankfurt
+   are usually healthier than Ashburn). Capacity frees up; it is worth retrying
+   rather than paying.
 
 5. Fill `/etc/mzazi-xmd.env` (template at `deploy/env.example`), then:
 

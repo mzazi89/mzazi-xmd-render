@@ -22,6 +22,30 @@ NODE_MAJOR=22
 say() { printf '\n\033[1;32m==> %s\033[0m\n' "$*"; }
 die() { printf '\n\033[1;31m!!  %s\033[0m\n' "$*" >&2; exit 1; }
 
+# Oracle's Ubuntu images ship an iptables ruleset that REJECTs everything except
+# 22, on top of the cloud Security List. Opening the port in the console alone
+# still leaves the panel unreachable — this is the single most common reason a
+# fresh Oracle instance "has no web server". Prepend an ACCEPT so it is evaluated
+# before the reject, then persist it across reboots.
+open_port() {
+  local port="$1"
+  if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active'; then
+    ufw allow "${port}/tcp" >/dev/null 2>&1 && echo "ufw: allowed ${port}/tcp"
+  fi
+  if command -v iptables >/dev/null 2>&1; then
+    iptables -C INPUT -p tcp --dport "${port}" -j ACCEPT 2>/dev/null \
+      || iptables -I INPUT -p tcp --dport "${port}" -j ACCEPT
+    echo "iptables: allowed ${port}/tcp"
+    if [ -d /etc/iptables ]; then
+      if command -v netfilter-persistent >/dev/null 2>&1; then
+        netfilter-persistent save >/dev/null 2>&1 && echo "iptables: rules persisted"
+      elif command -v iptables-save >/dev/null 2>&1; then
+        iptables-save > /etc/iptables/rules.v4 && echo "iptables: rules persisted"
+      fi
+    fi
+  fi
+}
+
 [ "$(id -u)" -eq 0 ] || die "run as root: sudo bash deploy/install.sh"
 
 say "1/7  system packages (ffmpeg is required by the audio/voice commands)"
@@ -70,6 +94,9 @@ systemctl daemon-reload
 systemctl enable "$SERVICE" >/dev/null
 systemctl restart "$SERVICE"
 
+say "opening port 3000 on the box (the cloud firewall is separate)"
+open_port 3000
+
 sleep 3
 systemctl --no-pager --lines=15 status "$SERVICE" || true
 
@@ -80,6 +107,7 @@ cat <<EOF
   Health: http://${IP}:3000/health
   Logs:   journalctl -u ${SERVICE} -f
 
-  Open port 3000 in the cloud firewall (Oracle: VCN -> Security List -> Ingress
-  TCP 3000), and on the box:  ufw allow 3000/tcp   (if ufw is enabled).
+  Still required: open TCP 3000 in the cloud firewall.
+  Oracle: VCN -> Security List -> Add Ingress Rule -> 0.0.0.0/0, TCP, 3000.
+  (The box itself has been opened for you above.)
 EOF
