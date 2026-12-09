@@ -1,0 +1,39 @@
+[Unit]
+Description=MZAZI XMD — WhatsApp bot + pairing panel
+Documentation=https://github.com/mzazi89/mzazi-xmd-render
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mzazi
+WorkingDirectory=/opt/mzazi-xmd
+EnvironmentFile=/etc/mzazi-xmd.env
+ExecStart=/usr/bin/node web.js
+
+# A Baileys socket is stateful: restart fast, but give it time to close the
+# WhatsApp connection on the way out so the phone does not show a "connected
+# device" that is actually gone.
+Restart=always
+RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=20
+
+# 512MB was the ceiling on Render's free plan. This box has more, but the cap is
+# deliberate: a leak shows up as a restart you can see in the logs instead of an
+# OOM kill by the kernel at 3am.
+MemoryMax=1500M
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=mzazi-xmd
+
+# The panel is the only thing that needs the network, and the bot only makes
+# outbound connections: no privileges required beyond an ordinary user.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=false
+
+[Install]
+WantedBy=multi-user.target
