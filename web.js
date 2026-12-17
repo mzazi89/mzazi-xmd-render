@@ -780,6 +780,18 @@ async function boot() {
   await sessionStore.restore();
   sessionStore.startMirror();
 
+  // Report heartbeat + pick up website pairing requests (bot_control). The web
+  // entry point used to skip this, so the account was online on its own panel
+  // while mzazi.shop still believed MZAZI XMD was offline and refused to queue
+  // a pairing. Started after the store is restored so the first heartbeat
+  // already lists the right numbers.
+  try {
+    require('./lib/botTelemetry').start();
+    log('site telemetry started (heartbeat + bot_control)');
+  } catch (e) {
+    log(`site telemetry failed to start: ${e.message}`);
+  }
+
   const rows = sessionStore.list();
   if (rows.length) log(`restored ${rows.length} paired number(s) from the database`);
 
