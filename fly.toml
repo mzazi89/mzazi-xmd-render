@@ -9,7 +9,7 @@
 # Sessions are in Postgres, so no volume is required.
 
 app = "mzazi-xmd"
-primary_region = "jnb"          # Johannesburg — closest Fly region to Kenya
+primary_region = "fra"  # jnb is deprecated; Frankfurt is the closest usable Fly region          # Johannesburg — closest Fly region to Kenya
 
 [build]
   dockerfile = "Dockerfile"
