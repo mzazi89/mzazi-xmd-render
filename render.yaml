@@ -2,7 +2,7 @@ services:
   - type: web
     name: mzazi-xmd
     runtime: node
-    plan: free
+    plan: free   # free plan sleeps after 15 min; switch to starter or see DEPLOY-PLATFORMS.md
     region: oregon
     branch: main
     buildCommand: npm install --no-audit --no-fund && npx prisma generate

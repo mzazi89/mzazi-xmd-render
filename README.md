@@ -11,6 +11,8 @@
 > See **[DEPLOY-RENDER.md](DEPLOY-RENDER.md)** for the env vars, the deploy steps and
 > the behaviour that differs from a Pterodactyl install.
 >
+> Running it somewhere that does not sleep? See **[DEPLOY-PLATFORMS.md](DEPLOY-PLATFORMS.md)** — Fly.io (`fly.toml`), Railway (`railway.json`), Koyeb with the keep-awake workflow, or an Oracle Cloud Always Free VM.
+>
 > Node **22.12+** is required: `mzazibaileys` is an ES module and `case.js` loads it
 > with `require()`, which Node 20 rejects.
 
